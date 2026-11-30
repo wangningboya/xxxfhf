@@ -122,11 +122,20 @@
     >
       确认收款
     </view>
-    <view class="btn btn-ghost" wx:if="{{order.payStatus === 'paid'}}" bindtap="onRevertPay">
-      回退收款
+    <!-- claimed 也给回退入口：那才是「用户说付了、商家查不到」的原始场景（v3.69） -->
+    <view
+      class="btn btn-ghost"
+      wx:if="{{order.payStatus === 'paid' || order.payStatus === 'claimed'}}"
+      bindtap="onRevertPay"
+    >
+      {{order.payStatus === 'claimed' ? '核实未收款' : '回退收款'}}
     </view>
     <view class="btn btn-danger" wx:if="{{order.payStatus === 'refunding'}}" bindtap="onRefund">
       标记已退款
+    </view>
+    <!-- 撤销待退款：拒单时「钱收到没有」点错了，这单会一直挂在待退款里（v3.70） -->
+    <view class="btn btn-ghost" wx:if="{{order.payStatus === 'refunding'}}" bindtap="onVoidRefunding">
+      其实没收到
     </view>
     <!-- 打印：权限与看单一致，不新增 order.print（否则所有自定义角色都要重新勾选） -->
     <view

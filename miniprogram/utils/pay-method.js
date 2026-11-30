@@ -86,4 +86,37 @@ function doChoose(currentCode) {
   });
 }
 
-module.exports = { options, label, choose };
+/**
+ * 拒单时的收款核实（v3.69）。
+ *
+ * 「用户声称已付款」的单被拒时，钱到底收到没有只有商家知道，而这个答案决定账上
+ * 是「多一笔要退的钱」还是「什么都没发生」。所以必须选，没有默认值。
+ *
+ * 未收到放在最后：先看各渠道有没有这笔，都没有才选它 —— 放第一个会被顺手点掉。
+ * showActionSheet 上限 6 项，方式超过 5 个就截断（再多也不是选得过来的量）。
+ *
+ * @param {string} [alertText] 顶部提示（批量拒单时说明「其中 N 单用户称已付款」）
+ * @returns {Promise<string>} 'none' = 没收到；其余是字典 pay_method 的存值
+ */
+function pickForReject(alertText) {
+  const list = options().slice(0, 5);
+  const items = list.map((item) => '收到了 · ' + item.label);
+  items.push('没收到，按未收款结案');
+  return new Promise((resolve, reject) => {
+    const config = {
+      itemList: items,
+      success: (res) => {
+        const index = res.tapIndex;
+        resolve(index === items.length - 1 ? 'none' : list[index].code);
+      },
+      fail: () => reject({ cancelled: true }),
+    };
+    // alertText 只有微信 7.0+ 支持；空值不传，别给老版本塞一个空提示占位
+    if (alertText) {
+      config.alertText = alertText;
+    }
+    wx.showActionSheet(config);
+  });
+}
+
+module.exports = { options, label, choose, pickForReject };

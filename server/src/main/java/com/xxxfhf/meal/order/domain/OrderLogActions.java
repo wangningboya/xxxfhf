@@ -46,7 +46,31 @@ public final class OrderLogActions {
     public static final String PAY_CONFIRM = "pay.confirm";
     public static final String PAY_REVERT = "pay.revert";
     public static final String PAY_REFUNDING = "pay.refunding";
+    /**
+     * 核实「这笔钱没收到」，把用户申报的已付款销掉（v3.69）。
+     *
+     * <p>与 {@code pay.revert} 分开：revert 是「之前确认收过、现在改回来」（账上动过），
+     * 这条是「从来没收到，把用户的申报销掉」（账上没动过）。合成一个码之后，
+     * 想知道「有多少单是用户报了付款其实没付」，就只能靠猜。
+     */
+    public static final String PAY_VOID = "pay.void";
+    /**
+     * 撤销待退款：核实后其实没收到这笔钱，待退款 → 未收款（v3.70）。
+     *
+     * <p>与 {@code pay.void} 分开：void 是「用户报了、我们没收到」，账上从头到尾没这笔钱；
+     * 这条是「已经进了待退款台账、又被推翻」，账上曾经把它当已收的钱算过。
+     * 两者在对账里的影响一样（差异清单都要一行解释），但事后复盘时，
+     * 「有多少笔待退款是误判」只能靠这个码数出来。
+     */
+    public static final String PAY_REFUNDING_VOID = "pay.refunding.void";
     public static final String PAY_REFUND = "pay.refund";
+    /**
+     * 更正已退款记录（P0-3）：金额 / 方式 / 原因填错了。
+     *
+     * <p>与 {@code pay.refund} 分开：状态没变（refunded → refunded），
+     * 但账上的数字变了。合成一个码之后，想区分「第一次退」和「事后改」只能靠猜。
+     */
+    public static final String PAY_REFUND_CORRECT = "pay.refund.correct";
 
     /* ---------------- 业务事件 ---------------- */
 
@@ -76,7 +100,10 @@ public final class OrderLogActions {
             new Action(PAY_CONFIRM, "确认收款"),
             new Action(PAY_REVERT, "收款回退"),
             new Action(PAY_REFUNDING, "转入待退款"),
+            new Action(PAY_VOID, "核实未收款"),
+            new Action(PAY_REFUNDING_VOID, "撤销待退款"),
             new Action(PAY_REFUND, "标记退款"),
+            new Action(PAY_REFUND_CORRECT, "更正退款记录"),
             new Action(EVENT_CANCEL_APPLY, "申请取消"),
             new Action(EVENT_CANCEL_DENY, "驳回取消申请"),
             new Action(EVENT_STOCK_RELEASE, "超时释放份数"),

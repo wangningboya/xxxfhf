@@ -304,8 +304,9 @@ public class UserAuditService {
                 .eq(Address::getUserId, userId));
         userMapper.deleteById(userId);
 
-        // 没有操作日志表，删除不可恢复，这条日志是唯一的留痕。
-        // 不留手机号：日志会进文件与采集系统，删除动作本身没有「再联系这个人」的诉求
+        // 留痕有两条：这条 info 日志（含连带删地址条数，供运维排查）与下面 auditService 的
+        // user.delete 操作记录（商家可在「操作记录」按对象类型「用户」反查，长期留存）。
+        // 两处都不留手机号：删除后没有任何合法用途，而 audit_log 长期留存，留着等于「删了却还在」
         log.info("删除用户 userId={} 昵称={} 状态={} 连带删地址={} 操作人={}",
                 userId, user.getNickName(), user.getAuditStatus(), addresses, operatorId);
 

@@ -107,6 +107,25 @@ public class Order {
     /** 退款备注：退到哪个账户、为什么少退 */
     private String refundRemark;
 
+    /**
+     * 转入待退款的时间。
+     *
+     * <p>退款台账要算「这笔钱挂了多久」，没有它只能拿 {@code updatedAt} 凑 ——
+     * 而任何一次无关的改动都会刷新那个时间，等于把「拖了 5 天」显示成「今天刚欠」。
+     */
+    private LocalDateTime refundingAt;
+
+    /**
+     * 退款方式，取值为字典 {@code pay_method} 的 item_value。
+     *
+     * <p>不是「好看一点」才加的：渠道净额（微信收 1000、退 60、净 940）靠它。
+     * 不分渠道，月底只能看到总账一个数，核实不了任何一个钱包。
+     */
+    private String refundMethod;
+
+    /** 退款原因，见 {@link RefundReason}；历史单为空表示未记录，页面显示「未记录」而不猜值 */
+    private String refundReason;
+
     /* ---------------- getters / setters ---------------- */
 
     public Long getId() {
@@ -379,5 +398,29 @@ public class Order {
 
     public void setRefundOperator(Long refundOperator) {
         this.refundOperator = refundOperator;
+    }
+
+    public LocalDateTime getRefundingAt() {
+        return refundingAt;
+    }
+
+    public void setRefundingAt(LocalDateTime refundingAt) {
+        this.refundingAt = refundingAt;
+    }
+
+    public String getRefundMethod() {
+        return refundMethod;
+    }
+
+    public void setRefundMethod(String refundMethod) {
+        this.refundMethod = refundMethod;
+    }
+
+    public String getRefundReason() {
+        return refundReason;
+    }
+
+    public void setRefundReason(String refundReason) {
+        this.refundReason = refundReason;
     }
 }

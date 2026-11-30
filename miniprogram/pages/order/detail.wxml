@@ -46,6 +46,29 @@
     <view class="alert-desc">超过付款时限未确认收款，份数已放回，商家可能已无余量。</view>
   </view>
 
+  <!-- 退款信息（v3.71）：商家点「标记已退款」后，这单要从头说清退了多少钱、什么时候退的、
+       退到哪个方式、按什么原因 —— 顶部只写「收款：已退款」，用户想知道的一个都没答。
+       退款备注与经办人不在顾客端展示：那是商家的内部记账口径。 -->
+  <view class="card" wx:if="{{refundInfo}}">
+    <view class="card-title">{{refundInfo.done ? '退款已完成' : '退款处理中'}}</view>
+    <view class="sum-row">
+      <text>{{refundInfo.done ? '实退金额' : '待退金额'}}</text>
+      <text class="sum-amount">¥{{refundInfo.amountText}}</text>
+    </view>
+    <view class="sum-row" wx:if="{{refundInfo.partial}}">
+      <text>订单合计</text><text>¥{{refundInfo.totalText}}</text>
+    </view>
+    <block wx:if="{{refundInfo.done}}">
+      <view class="sum-row"><text>退款方式</text><text>{{refundInfo.methodText}}</text></view>
+      <view class="sum-row"><text>退款原因</text><text>{{refundInfo.reasonText}}</text></view>
+      <view class="sum-row" wx:if="{{refundInfo.timeText}}">
+        <text>退款时间</text><text>{{refundInfo.timeText}}</text>
+      </view>
+    </block>
+    <view class="refund-tip" wx:if="{{!refundInfo.done}}">商家正在处理退款，请留意原支付账户。</view>
+    <view class="refund-tip" wx:elif="{{refundInfo.partial}}">本次为部分退款，有疑问可联系商家核对。</view>
+  </view>
+
   <!-- 订单进度：只显示订单本身的流转，推送投递记录在服务端已滤掉 -->
   <view class="card" wx:if="{{timeline.length}}">
     <view class="card-title">订单进度</view>

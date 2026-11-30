@@ -3,6 +3,7 @@ const { request } = require('../../utils/request');
 const { yuan, dateStr, timeLabel, durationText } = require('../../utils/format');
 const dict = require('../../utils/dict');
 const payMethod = require('../../utils/pay-method');
+const refundFlow = require('../../utils/refund-flow');
 const { errorText } = require('../../utils/print/error-text');
 
 Page({
@@ -197,23 +198,53 @@ Page({
     this.post('/admin/order/accept', { orderIds: [this.data.orderId] }, '已接单');
   },
 
+  /**
+   * 拒单。
+   *
+   * v3.69 起「用户声称已付款」的单要先回答一次「钱收到没有」：
+   * 选具体渠道 = 钱确实到了（进待退款），选没收到 = 用户报了但没付（按未收款结案）。
+   * 这个答案决定账上多不多一笔要退的钱，不能让系统替他假定。
+   *
+   * 两步分开问（收款情况 → 原因）：showModal 塞不下单选项，而收款核实是必答的，
+   * 塞进 placeholder 当提示等于没问。
+   */
   onReject() {
-    wx.showModal({
-      title: '拒单',
-      editable: true,
-      placeholderText: '必填：拒单原因，用户会看到',
-      success: (res) => {
-        if (!res.confirm) {
-          return;
+    const order = this.data.order || {};
+    const askReason = (receiveMethod) => {
+      wx.showModal({
+        title: '拒单',
+        editable: true,
+        placeholderText: '必填：拒单原因，用户会看到',
+        success: (res) => {
+          if (!res.confirm) {
+            return;
+          }
+          const reason = (res.content || '').trim();
+          if (!reason) {
+            wx.showToast({ title: '拒单必须填写原因', icon: 'none' });
+            return;
+          }
+          const payload = { orderId: this.data.orderId, reason };
+          if (receiveMethod) {
+            payload.receiveMethod = receiveMethod;
+          }
+          this.post('/admin/order/reject', payload, '已拒单，份数已释放');
+        },
+      });
+    };
+    if (order.payStatus !== 'claimed') {
+      askReason('');
+      return;
+    }
+    payMethod
+      .pickForReject()
+      .then(askReason)
+      .catch((err) => {
+        // 选择框里点取消不提示错误
+        if (!err || !err.cancelled) {
+          app.toastError(err);
         }
-        const reason = (res.content || '').trim();
-        if (!reason) {
-          wx.showToast({ title: '拒单必须填写原因', icon: 'none' });
-          return;
-        }
-        this.post('/admin/order/reject', { orderId: this.data.orderId, reason }, '已拒单，份数已释放');
-      },
-    });
+      });
   },
 
   /** 申请中点了「先处理取消申请」：不静默，明确告诉商家先批或驳 */
@@ -318,53 +349,70 @@ Page({
   },
 
   /**
-   * 标记已退款，先填金额再填备注（P1-7 / `F-F06`）。
+   * 撤销待退款（v3.70）：核实后钱其实没到账。
    *
-   * 两步 showModal 而不是新开一页：这是「点了就要给结果」的动作，多跳一页反而慢。
-   * 金额默认带出订单合计、可改成实际退的 —— 线下退款天然会有部分退（少送一份、
-   * 扣掉已发生的配送费）。第二步点「不填」表示不带备注，仍然会提交。
+   * 拒单时把「钱收到没有」点错了，这单就挂在待退款里；没有这条路，
+   * 只能标「标记已退款」，记一笔根本没发生的退款。原因必填，会发给顾客。
    */
-  onRefund() {
-    const order = this.data.order || {};
-    const total = Number(order.totalAmount || 0);
-    const defaultYuan = (total / 100).toFixed(2);
+  onVoidRefunding() {
     wx.showModal({
-      title: '退款金额（元）',
+      title: '撤销待退款',
+      content: '',
       editable: true,
-      content: defaultYuan,
-      placeholderText: '实际退给顾客的金额',
+      placeholderText: '必填，例如：核对微信账单，没有这笔进账',
       success: (res) => {
         if (!res.confirm) {
           return;
         }
-        const raw = (res.content || '').trim() || defaultYuan;
-        const yuanValue = Number(raw);
-        if (!isFinite(yuanValue) || yuanValue <= 0) {
-          wx.showToast({ title: '退款金额必须大于 0', icon: 'none' });
+        const reason = (res.content || '').trim();
+        if (!reason) {
+          wx.showToast({ title: '请填写撤销原因', icon: 'none' });
           return;
         }
-        const cent = Math.round(yuanValue * 100);
-        if (total > 0 && cent > total) {
-          wx.showToast({ title: '不能超过订单合计', icon: 'none' });
-          return;
-        }
-        wx.showModal({
-          title: '退款备注（选填）',
-          editable: true,
-          placeholderText: '退到哪个账户、为什么少退',
-          cancelText: '不填',
-          confirmText: '确认退款',
-          success: (res2) => {
-            const remark = res2.confirm ? (res2.content || '').trim() : '';
-            this.post(
-              '/admin/order/refund',
-              { orderId: this.data.orderId, refundAmount: cent, refundRemark: remark || null },
-              '已标记退款'
-            );
-          },
-        });
+        this.post(
+          '/admin/order/refunding/cancel',
+          { orderId: this.data.orderId, reason },
+          '已撤销，改回未收款'
+        );
       },
     });
+  },
+
+  /**
+   * 标记已退款（P0-3）。
+   *
+   * <p>四步弹窗（金额 → 方式 → 原因 → 备注）已抽到 {@link refundFlow}，
+   * 退款台账页用的是同一份 —— 两处各写一遍，总有一次只改了一边。
+   *
+   * <p>为什么「退到哪个口袋」必须选：渠道净额靠它。微信收 1000、退 60、净 940 ——
+   * 不记方式，月底只能看到总账一个数，算不出任何一个钱包的余额。
+   *
+   * <p>为什么原因必须选：月底想知道「这个月因为漏送退了多少」，自由文本答不了，
+   * 十个人会写出八种说法。
+   */
+  onRefund() {
+    const order = this.data.order || {};
+    refundFlow
+      .run(order.totalAmount || 0)
+      .then((result) => {
+        this.post(
+          '/admin/order/refund',
+          {
+            orderId: this.data.orderId,
+            refundAmount: result.amount,
+            refundMethod: result.method,
+            refundReason: result.reason,
+            refundRemark: result.remark,
+          },
+          '已标记退款'
+        );
+      })
+      .catch((err) => {
+        // 中途点取消不是错误，不该弹一个红字吓人
+        if (!err || !err.cancelled) {
+          app.toastError(err);
+        }
+      });
   },
 
   onHandleCancel(e) {

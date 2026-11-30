@@ -1,5 +1,6 @@
 package com.xxxfhf.meal.order.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -21,7 +22,9 @@ import com.xxxfhf.meal.order.domain.OrderLogActions;
 import com.xxxfhf.meal.order.domain.OrderStatus;
 import com.xxxfhf.meal.order.domain.OrderStatusLog;
 import com.xxxfhf.meal.order.domain.OrderTransition;
+import com.xxxfhf.meal.order.domain.PayMethod;
 import com.xxxfhf.meal.order.domain.PayStatus;
+import com.xxxfhf.meal.order.domain.RefundReason;
 import com.xxxfhf.meal.order.mapper.OrderMapper;
 import com.xxxfhf.meal.order.mapper.OrderStatusLogMapper;
 import com.xxxfhf.meal.print.service.PrintService;
@@ -64,12 +67,25 @@ public class OrderAdminService {
     private final ConfigService configService;
     private final AppProperties appProperties;
 
+    /**
+     * 退款逾期阈值（天）。
+     *
+     * <p>1 = 挂满 24 小时。周末与停业日会误报，所以做成配置项而不是写死：
+     * 天天一片红等于没有红。
+     */
+    @org.springframework.beans.factory.annotation.Value("${app.finance.refund-overdue-days:1}")
+    private int refundOverdueDays;
+
+    /** 结账后差异留痕（P0-1）。未结账的日子 recordAdjust 直接 return，不影响现有链路 */
+    private final com.xxxfhf.meal.finance.service.FinanceSnapshotService snapshotService;
+
     public OrderAdminService(OrderMapper orderMapper, OrderService orderService,
                              UserMapper userMapper, ServeDateClock clock,
                              NotifyService notifyService, OrderStatusLogService statusLogService,
                              OrderStatusLogMapper statusLogMapper, DictService dictService,
                              PrintService printService, ConfigService configService,
-                             AppProperties appProperties) {
+                             AppProperties appProperties,
+                             com.xxxfhf.meal.finance.service.FinanceSnapshotService snapshotService) {
         this.orderMapper = orderMapper;
         this.orderService = orderService;
         this.userMapper = userMapper;
@@ -81,6 +97,8 @@ public class OrderAdminService {
         this.printService = printService;
         this.configService = configService;
         this.appProperties = appProperties;
+        // 结账后的每一次金额变化都要留痕（P0-1）：未结账的日子它直接 return，零成本
+        this.snapshotService = snapshotService;
     }
 
     /* ==================== 查询 ==================== */
@@ -375,12 +393,31 @@ public class OrderAdminService {
         return new AcceptResult(accepted, skipped, warnings);
     }
 
-    /** 拒单：原因必填、释放份数、已收钱转待退款。 */
+    /**
+     * 拒单：原因必填、释放份数；「用户声称已付款」的单必须回答一次「钱收到没有」（v3.69）。
+     *
+     * <p><b>为什么要问这一句</b>：claimed = 用户点了「我已付款」但商家还没核对。
+     * 以前一律当已收、转「待退款」，于是对账里凭空多出一笔要退的钱 ——
+     * 商家从没确认收到过，却要为一笔查无实据的款子负责。现在把判断交回给人：
+     * 选具体收款方式 = 钱确实到了（转待退款，并写下从哪个口袋进的）；
+     * 选「未付款」= 用户报了但没付（销掉申报、按未收款结案，账上归零）。
+     *
+     * <p>{@code unpaid} 本来就没钱可退、{@code paid} 的钱一定在手上，这两种不追问。
+     *
+     * @param receiveMethod 仅对 claimed 单必填：{@link PayStatus#NO_RECEIPT} 或
+     *                      字典 {@code pay_method} 的存值
+     */
     @Transactional
-    public OrderService.OrderView reject(Long operatorId, Long orderId, String reason) {
+    public OrderService.OrderView reject(Long operatorId, Long orderId, String reason,
+                                         String receiveMethod) {
         String trimmed = requireReason(reason);
         Order order = orderService.require(orderId);
         OrderTransition.REJECT.require(order.getStatus());
+
+        String pay = order.getPayStatus();
+        boolean claimed = PayStatus.CLAIMED.equals(pay);
+        // 未收 / 已确认收款的单不追问；只有「用户报了、我们不知道」的那一堆要人回答
+        String receipt = claimed ? requireReceiveMethod(receiveMethod) : null;
 
         int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                 .set(Order::getStatus, OrderTransition.REJECT.target())
@@ -395,13 +432,44 @@ public class OrderAdminService {
         // 先记拒单再动份数与收款：时间轴上「已拒单」要排在「转入待退款」之前
         statusLogService.record(orderId, OrderTransition.REJECT.logAction(),
                 order.getStatus(), OrderTransition.REJECT.target(), trimmed, LocalDateTime.now());
+        // 已结账日拒单让应收变少，必须留痕（P0-1）；拒单原因本来就是必填，直接带过去
+        snapshotService.recordOrderStatusChange(order, order.getStatus(),
+                OrderTransition.REJECT.target(), trimmed, operatorId);
         orderService.releaseStock(order);
-        orderService.moveToRefundingIfPaid(orderId);
-        log.info("商家拒单 orderNo={} 操作人={} 原因={}", order.getOrderNo(), operatorId, trimmed);
+        if (claimed) {
+            if (PayStatus.NO_RECEIPT.equals(receipt)) {
+                orderService.voidClaim(orderId, "拒单时核实：没收到这笔钱");
+            } else {
+                orderService.moveToRefunding(orderId, receipt);
+            }
+        } else {
+            orderService.moveToRefundingIfPaid(orderId);
+        }
+        log.info("商家拒单 orderNo={} 操作人={} 原收款状态={} 收款核实={} 原因={}",
+                order.getOrderNo(), operatorId, pay, claimed ? receipt : "无需核实", trimmed);
         Order rejected = orderService.require(orderId);
         // 拒单必须通知到人：用户可能已经转了钱，只靠他自己刷页面发现太晚
         notifyService.rejected(rejected);
         return orderService.toView(rejected);
+    }
+
+    /**
+     * 拒单时的收款核实：必填，{@link PayStatus#NO_RECEIPT} 原样返回，其余按字典校验。
+     *
+     * <p>提示语把两条出路都写出来 —— 只说「请选择收款情况」，商家会以为是多此一举
+     * 的必填项，随手点一个就过去了；这两条路在账上是完全相反的结论。
+     */
+    private String requireReceiveMethod(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) {
+            throw BizException.param("这单用户申报了「已付款」，拒单前请先确认钱收到没有："
+                    + "选实际收到的收款方式，或选「未付款」。"
+                    + "若弹窗里没有这个选项，说明页面还是旧版，刷新后重试（小程序请更新到最新版）");
+        }
+        if (PayStatus.NO_RECEIPT.equals(value)) {
+            return value;
+        }
+        return dictService.requireValue(DictCodes.PAY_METHOD, "收款方式", value, "拒单");
     }
 
     /**
@@ -415,7 +483,8 @@ public class OrderAdminService {
      * 状态已变 / 不存在的单收进 {@code skipped}，不影响其余单。
      */
     @Transactional
-    public RejectResult rejectBatch(Long operatorId, List<Long> orderIds, String reason) {
+    public RejectResult rejectBatch(Long operatorId, List<Long> orderIds, String reason,
+                                    String receiveMethod) {
         if (orderIds == null || orderIds.isEmpty()) {
             throw BizException.param("请选择要拒单的订单");
         }
@@ -426,13 +495,28 @@ public class OrderAdminService {
         // 原因先校验：整批共用，没有「这一单不缺原因、那一单缺」的说法
         String trimmed = requireReason(reason);
 
+        // 批里只要有「用户称已付款」的单就必须追问收款情况：整批共用同一个答案，
+        // 但答案不能由系统替商家默认 —— 「没收到」是账上的结论，不该被一次批量操作顺手给出
+        boolean anyClaimed = false;
+        for (Long orderId : orderIds) {
+            if (orderId == null) {
+                continue;
+            }
+            Order one = orderMapper.selectById(orderId);
+            if (one != null && PayStatus.CLAIMED.equals(one.getPayStatus())) {
+                anyClaimed = true;
+                break;
+            }
+        }
+        String receipt = anyClaimed ? requireReceiveMethod(receiveMethod) : null;
+
         List<String> rejected = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         for (Long orderId : orderIds) {
             Order order = orderId == null ? null : orderMapper.selectById(orderId);
             String orderNo = order == null ? String.valueOf(orderId) : order.getOrderNo();
             try {
-                reject(operatorId, orderId, trimmed);
+                reject(operatorId, orderId, trimmed, receipt);
                 rejected.add(orderNo);
             } catch (BizException e) {
                 // 单笔失败不牵连整批：早上一批十几单里有一单状态不对，不该让整批都拒不了
@@ -667,21 +751,37 @@ public class OrderAdminService {
         String payMethod = dictService.requireValue(DictCodes.PAY_METHOD, "收款方式",
                 payMethodRaw, "确认收款");
         LocalDateTime now = LocalDateTime.now();
-        int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
-                .set(Order::getPayStatus, PayStatus.PAID)
+        // 单子已经死了（取消 / 拒单）才收到钱 → 只能退（v3.69）。
+        // 若仍记成 paid，「已确认收款」桶只统计有效单，这笔钱在账上会直接消失：
+        // 商家明明点过确认，对账却查不到它，比多一笔待退款更难解释
+        boolean dead = OrderStatus.CANCELLED.equals(order.getStatus())
+                || OrderStatus.REJECTED.equals(order.getStatus());
+        String target = dead ? PayStatus.REFUNDING : PayStatus.PAID;
+        LambdaUpdateWrapper<Order> update = Wrappers.<Order>lambdaUpdate()
+                .set(Order::getPayStatus, target)
                 .set(Order::getPaidAt, now)
                 .set(Order::getPayMethod, payMethod)
                 .eq(Order::getId, orderId)
-                .in(Order::getPayStatus, List.of(PayStatus.UNPAID, PayStatus.CLAIMED)));
+                .in(Order::getPayStatus, List.of(PayStatus.UNPAID, PayStatus.CLAIMED));
+        if (dead) {
+            // 待退款台账按它算挂了多久，和拒单那条路径同一个口径
+            update.set(Order::getRefundingAt, now);
+        }
+        int affected = orderMapper.update(null, update);
         if (affected == 0) {
             throw BizException.conflict("当前收款状态是「" + PayStatus.label(order.getPayStatus())
                     + "」，不能确认收款");
         }
-        log.info("确认收款 orderNo={} 操作人={} 方式={}",
-                order.getOrderNo(), operatorId, payMethod);
-        // from 取更新前的收款状态：未收款直接确认、用户声称后确认，时间轴上能分清这两种来路
-        statusLogService.record(orderId, OrderLogActions.PAY_CONFIRM,
-                order.getPayStatus(), PayStatus.PAID, null, payMethod, now);
+        log.info("确认收款 orderNo={} 操作人={} 方式={} 目标状态={}",
+                order.getOrderNo(), operatorId, payMethod, target);
+        // from 取更新前的收款状态：未收款直接确认、用户声称后确认，时间轴上能分清这两种来路。
+        // 死单直接转待退款记 pay.refunding —— 这时候商家做的其实是「确认这笔钱要退」
+        statusLogService.record(orderId, dead ? OrderLogActions.PAY_REFUNDING : OrderLogActions.PAY_CONFIRM,
+                order.getPayStatus(), target,
+                dead ? "订单已关闭后确认收款，直接转待退款" : null, payMethod, now);
+        // 结账后补收不弹框，但必须留痕：否则用户看到「变动额」变了，却在差异清单里找不到原因
+        snapshotService.recordPayStatusChange(order, order.getPayStatus(), target,
+                dead ? "订单已关闭后确认收款，直接转待退款" : null, operatorId);
         return orderService.toView(orderService.require(orderId));
     }
 
@@ -690,6 +790,12 @@ public class OrderAdminService {
      *
      * 用在「用户说付了但商家查不到」的场景：状态与事实不符时必须能改回去，
      * 否则商家只能一直挂着一笔不存在的钱。
+     *
+     * <p><b>v3.69 起也接受 {@code claimed}</b>：这条注释从 v3.50 起就写着「用户说付了
+     * 但商家查不到」，可那个场景的状态恰恰是 claimed —— 此前只放开 paid，等于把最需要
+     * 这个动作的一堆单挡在门外（用户点了「我已付款」，商家查不到，却只能干看着）。
+     * claimed → unpaid 记 {@code pay.void}，paid → unpaid 记 {@code pay.revert}：
+     * 前者是「从来没收到，把申报销掉」，后者是「收过又改回来」，账上的含义不同。
      *
      * <p><b>v3.50 起必须填原因</b>（≤200 字），原因写进时间轴并原样进用户站内消息：
      * 用户端只会看到「未收款」，不告诉他为什么，等于让他再来问一遍。
@@ -706,20 +812,78 @@ public class OrderAdminService {
             throw BizException.param("回退原因最多 200 字");
         }
         Order order = orderService.require(orderId);
+        String from = order.getPayStatus();
         int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                 .set(Order::getPayStatus, PayStatus.UNPAID)
                 .set(Order::getPaidAt, null)
                 .eq(Order::getId, orderId)
-                .eq(Order::getPayStatus, PayStatus.PAID));
+                .in(Order::getPayStatus, List.of(PayStatus.PAID, PayStatus.CLAIMED)));
         if (affected == 0) {
-            throw BizException.conflict("只有「已确认收款」可以回退，当前状态是「"
-                    + PayStatus.label(order.getPayStatus()) + "」");
+            throw BizException.conflict("只有「已确认收款」或「用户声称已付款」可以回退，当前状态是「"
+                    + PayStatus.label(from) + "」");
         }
-        log.info("收款回退 orderNo={} 操作人={} 原因={}", order.getOrderNo(), operatorId, trimmed);
-        statusLogService.record(orderId, OrderLogActions.PAY_REVERT,
-                PayStatus.PAID, PayStatus.UNPAID, trimmed, LocalDateTime.now());
+        log.info("收款回退 orderNo={} 操作人={} {} -> 未收款 原因={}",
+                order.getOrderNo(), operatorId, from, trimmed);
+        boolean claimedOnly = PayStatus.CLAIMED.equals(from);
+        statusLogService.record(orderId,
+                claimedOnly ? OrderLogActions.PAY_VOID : OrderLogActions.PAY_REVERT,
+                from, PayStatus.UNPAID, trimmed, LocalDateTime.now());
+        // 收款状态往回改就是改账：claimed 在账上是「待核对的钱」，销掉它同样让这个数变少，
+        // 所以两种来路都要记 —— 只记 paid 那种，已结账日的差异清单会缺一行解释
+        snapshotService.recordPayStatusChange(order, from, PayStatus.UNPAID,
+                trimmed, operatorId);
         // 只改状态不说话，是这类纠纷里最糟的一步：用户以为付了、系统显示未收，却没人解释
         Order reverted = orderService.require(orderId);
+        notifyService.payReverted(reverted, trimmed);
+        return orderService.toView(reverted);
+    }
+
+    /**
+     * 撤销待退款：核实后其实没收到这笔钱，待退款 → 未收款。
+     *
+     * <p>为什么需要它：待退款是个「已经按已收处理」的桶（净已收 = 已收 + 待退 + 退单留下的钱），
+     * 一旦误判进来，这单就只能往前走 —— 要么标记已退款（钱没退过，账上造假），
+     * 要么让这笔虚账永久挂在差异清单里。拒单时选错收款情况（真实场景里手滑一次就够）
+     * 就会走到这里，所以必须有一条往回走的路。
+     *
+     * <p>三个字段一起清（{@code paid_at} / {@code refunding_at} / {@code pay_method}）：
+     * 撤销的结论是「从来没收到」，留着其中任何一个，账上都还承认「从某个渠道收过」，
+     * 渠道净额会多算一笔；{@code refunding_at} 还决定退款台账里「挂了多少天」，
+     * 不清掉会让一笔已撤销的账继续占着最久那一行。
+     *
+     * @param reason 撤销原因，必填 ≤200 字，原样进用户站内消息
+     */
+    @Transactional
+    public OrderService.OrderView cancelRefunding(Long operatorId, Long orderId, String reason) {
+        String trimmed = reason == null ? "" : reason.trim();
+        if (trimmed.isEmpty()) {
+            throw BizException.param("撤销待退款必须填写原因，用户端会直接看到");
+        }
+        if (trimmed.length() > 200) {
+            throw BizException.param("撤销原因最多 200 字");
+        }
+        Order order = orderService.require(orderId);
+        String from = order.getPayStatus();
+        int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
+                .set(Order::getPayStatus, PayStatus.UNPAID)
+                .set(Order::getPaidAt, null)
+                .set(Order::getRefundingAt, null)
+                .set(Order::getPayMethod, null)
+                .eq(Order::getId, orderId)
+                .eq(Order::getPayStatus, PayStatus.REFUNDING));
+        if (affected == 0) {
+            // 带 refunding 条件更新就是防重：同一单点两次，第二次在这里失败而不是重复记账
+            throw BizException.conflict("只有「待退款」的单可以撤销，当前状态是「"
+                    + PayStatus.label(from) + "」");
+        }
+        log.info("撤销待退款 orderNo={} 操作人={} 原因={}",
+                order.getOrderNo(), operatorId, trimmed);
+        statusLogService.record(orderId, OrderLogActions.PAY_REFUNDING_VOID,
+                from, PayStatus.UNPAID, trimmed, LocalDateTime.now());
+        // 待退款在六桶里算「已收」：撤掉它，净已收跟着少一笔，已结账日必须留痕
+        snapshotService.recordPayStatusChange(order, from, PayStatus.UNPAID, trimmed, operatorId);
+        Order reverted = orderService.require(orderId);
+        // 用户那边一直看着「待退款」，突然变回未收款必须说明白 —— 和回退收款同一个道理
         notifyService.payReverted(reverted, trimmed);
         return orderService.toView(reverted);
     }
@@ -734,13 +898,20 @@ public class OrderAdminService {
      * （少送一份、扣掉已经发生的配送费）。只标「已退款」而不记金额，账面上「这单退了」
      * 和「退了 12 块」是两回事，月底对不上账时没有任何依据。
      *
-     * @param refundAmount 实际退款金额（分）。为 null 时按订单合计（兼容没带金额的旧版小程序）；
-     *                     须 &gt;0 且 ≤ 订单合计 —— 退得比收得多不是「大方」，是错账
-     * @param remark       退款备注（选填，≤200）：退到哪个账户、为什么少退
+     * <p><b>为什么必须记「退到哪个口袋」（P0-3）</b>：渠道净额靠它。没有这一列，
+     * 月底只能看到「一共退了 180」，算不出微信退了 60、现金退了 120，
+     * 也就没法跟任何一个钱包核对。
+     *
+     * @param refundAmount   实际退款金额（分）。为 null 时按订单合计（兼容没带金额的旧版小程序）；
+     *                       须 &gt;0 且 ≤ 订单合计 —— 退得比收得多不是「大方」，是错账
+     * @param refundMethod   退款方式，字典 {@code pay_method} 的 item_value；必填
+     * @param refundReason   退款原因，见 {@link RefundReason}；必填
+     * @param remark         退款备注（选填，≤200）：退到哪个账户、为什么少退
      */
     @Transactional
     public OrderService.OrderView refund(Long operatorId, Long orderId,
-                                         Integer refundAmount, String remark) {
+                                         Integer refundAmount, String refundMethod,
+                                         String refundReason, String remark) {
         Order order = orderService.require(orderId);
         int total = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
         int amount = refundAmount == null ? total : refundAmount;
@@ -749,6 +920,22 @@ public class OrderAdminService {
         }
         if (total > 0 && amount > total) {
             throw BizException.param("退款金额不能超过订单合计（" + total + " 分）");
+        }
+        // 方式与原因都是结构化字段，不是备注的替代品：漏填不会报错，只会让月底的渠道账
+        // 和原因统计凭空少一块，而那时才发现就补不回来了
+        String method = trimToNull(refundMethod);
+        if (method == null) {
+            throw BizException.param("请选择退款方式（微信 / 支付宝 / 现金）");
+        }
+        if (method.length() > 64) {
+            throw BizException.param("退款方式不合法");
+        }
+        String reasonCode = trimToNull(refundReason);
+        if (reasonCode == null) {
+            throw BizException.param("请选择退款原因");
+        }
+        if (!RefundReason.isValid(reasonCode)) {
+            throw BizException.param("退款原因不合法");
         }
         String trimmedRemark = remark == null || remark.isBlank() ? null : remark.trim();
         if (trimmedRemark != null && trimmedRemark.length() > 200) {
@@ -761,6 +948,8 @@ public class OrderAdminService {
                 .set(Order::getRefundedAt, now)
                 .set(Order::getRefundOperator, operatorId)
                 .set(Order::getRefundAmount, amount)
+                .set(Order::getRefundMethod, method)
+                .set(Order::getRefundReason, reasonCode)
                 .set(Order::getRefundRemark, trimmedRemark)
                 .eq(Order::getId, orderId)
                 .eq(Order::getPayStatus, PayStatus.REFUNDING));
@@ -768,20 +957,240 @@ public class OrderAdminService {
             throw BizException.conflict("只有「待退款」可以标记退款，当前状态是「"
                     + PayStatus.label(order.getPayStatus()) + "」");
         }
-        log.info("标记退款完成 orderNo={} 操作人={} 金额={}分 备注={}",
-                order.getOrderNo(), operatorId, amount, trimmedRemark);
+        log.info("标记退款完成 orderNo={} 操作人={} 金额={}分 方式={} 原因={} 备注={}",
+                order.getOrderNo(), operatorId, amount, method, reasonCode, trimmedRemark);
         statusLogService.record(orderId, OrderLogActions.PAY_REFUND,
                 PayStatus.REFUNDING, PayStatus.REFUNDED,
-                "退款 " + yuanText(amount) + (trimmedRemark == null ? "" : "｜" + trimmedRemark),
+                "退款 " + yuanText(amount) + "｜" + PayMethod.label(method)
+                        + "｜" + RefundReason.label(reasonCode)
+                        + (trimmedRemark == null ? "" : "｜" + trimmedRemark),
                 now);
+        // 待退款 → 已退款属「退款」档：不打扰商家填原因，但金额必须进差异清单 ——
+        // 净已收正好减少这个数，不写下来，「变动额」那一格就变成没头没尾的数字
+        snapshotService.recordPayStatusChange(order, PayStatus.REFUNDING, PayStatus.REFUNDED,
+                "退款 " + yuanText(amount) + "｜" + PayMethod.label(method)
+                        + "｜" + RefundReason.label(reasonCode), operatorId);
         // 钱退回去了必须让用户知道（只落站内消息，不占订阅消息额度，见 NotifyService.MESSAGE_ONLY）
         notifyService.refunded(orderService.require(orderId));
         return orderService.toView(orderService.require(orderId));
     }
 
+    /**
+     * 更正已退款记录（P0-3）：金额 / 方式 / 原因填错了。
+     *
+     * <p><b>为什么不许删了重退</b>：状态机只允许 refunding → refunded，一旦回到 refunding
+     * 就多出一条「可退款」的口子，等于给重复退款开了后门。所以只改字段，不碰状态。
+     *
+     * <p><b>为什么必须填更正原因</b>：这是唯一能无声改掉历史金额的入口。
+     * 留原因 + 旧值进审计，才守得住「账上的数字有人负责」这件事。
+     *
+     * @param correctReason 更正原因，必填
+     */
+    @Transactional
+    public OrderService.OrderView correctRefund(Long operatorId, Long orderId,
+                                                Integer refundAmount, String refundMethod,
+                                                String refundReason, String remark,
+                                                String correctReason) {
+        Order order = orderService.require(orderId);
+        if (!PayStatus.REFUNDED.equals(order.getPayStatus())) {
+            throw BizException.conflict("只有「已退款」的记录可以更正");
+        }
+        String why = trimToNull(correctReason);
+        if (why == null) {
+            throw BizException.param("请填写更正原因");
+        }
+        int total = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
+        int before = order.getRefundAmount() == null ? total : order.getRefundAmount();
+        int after = refundAmount == null ? before : refundAmount;
+        if (after <= 0) {
+            throw BizException.param("退款金额必须大于 0");
+        }
+        if (total > 0 && after > total) {
+            throw BizException.param("退款金额不能超过订单合计（" + total + " 分）");
+        }
+        String method = trimToNull(refundMethod);
+        if (method == null) {
+            throw BizException.param("请选择退款方式");
+        }
+        String reasonCode = trimToNull(refundReason);
+        if (reasonCode == null || !RefundReason.isValid(reasonCode)) {
+            throw BizException.param("退款原因不合法");
+        }
+        String trimmedRemark = remark == null || remark.isBlank() ? null : remark.trim();
+        if (trimmedRemark != null && trimmedRemark.length() > 200) {
+            throw BizException.param("退款备注最多 200 字");
+        }
+
+        String beforeMethod = order.getRefundMethod();
+        String beforeReason = order.getRefundReason();
+        orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
+                .set(Order::getRefundAmount, after)
+                .set(Order::getRefundMethod, method)
+                .set(Order::getRefundReason, reasonCode)
+                .set(Order::getRefundRemark, trimmedRemark)
+                .eq(Order::getId, orderId)
+                .eq(Order::getPayStatus, PayStatus.REFUNDED));
+
+        StringBuilder change = new StringBuilder();
+        if (before != after) {
+            change.append("金额 ").append(yuanText(before)).append(" → ").append(yuanText(after)).append("；");
+        }
+        if (!java.util.Objects.equals(beforeMethod, method)) {
+            change.append("方式 ").append(PayMethod.label(beforeMethod)).append(" → ")
+                    .append(PayMethod.label(method)).append("；");
+        }
+        if (!java.util.Objects.equals(beforeReason, reasonCode)) {
+            change.append("原因 ").append(RefundReason.label(beforeReason)).append(" → ")
+                    .append(RefundReason.label(reasonCode)).append("；");
+        }
+        String summary = change.length() == 0 ? "无字段变化" : change.substring(0, change.length() - 1);
+        statusLogService.record(orderId, OrderLogActions.PAY_REFUND_CORRECT,
+                PayStatus.REFUNDED, PayStatus.REFUNDED,
+                "更正退款记录：" + summary + "｜原因：" + why, LocalDateTime.now());
+        // 更正金额会直接改掉净已收，而这是唯一能无声改历史的入口 —— 差额必须落进差异清单。
+        // 方式/原因的更正不动钱，只进时间轴，不往对账页塞噪音
+        if (before != after) {
+            snapshotService.recordAdjust(order, com.xxxfhf.meal.finance.domain.FinanceSnapshotAdjust
+                            .FIELD_REFUND_AMOUNT,
+                    String.valueOf(before), String.valueOf(after),
+                    com.xxxfhf.meal.finance.domain.FinanceSnapshotAdjust.TAG_CORRECT, why, operatorId);
+        }
+        log.info("更正退款记录 orderNo={} 操作人={} {} 更正原因={}",
+                order.getOrderNo(), operatorId, summary, why);
+        return orderService.toView(orderService.require(orderId));
+    }
+
+    /**
+     * 退款台账列表（P0-3）。
+     *
+     * @param tab refunding 待退（挂得最久的在前） / refunded 已退（最近退的在前）
+     */
+    public IPage<RefundRow> refundPage(int page, int pageSize, String tab, String keyword) {
+        Page<Order> pager = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 100));
+        IPage<Order> result = orderMapper.selectPage(pager, refundQuery(tab, keyword));
+        Page<RefundRow> mapped = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
+        mapped.setRecords(toRefundRows(result.getRecords()));
+        return mapped;
+    }
+
+    /**
+     * 退款台账的筛选与排序。
+     *
+     * <p>待退按 {@code refunding_at} 升序：挂得最久的排最前，那是唯一需要立刻处理的。
+     * 已退按 {@code refunded_at} 倒序：刚退的排最前，方便顾客来问时一眼找到。
+     */
+    private static com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order> refundQuery(
+            String tab, String keyword) {
+        boolean refunded = "refunded".equals(tab);
+        var wrapper = Wrappers.<Order>lambdaQuery()
+                .eq(Order::getPayStatus, refunded ? PayStatus.REFUNDED : PayStatus.REFUNDING);
+        if (keyword != null && !keyword.isBlank()) {
+            String like = keyword.trim();
+            wrapper.like(Order::getOrderNo, like);
+        }
+        if (refunded) {
+            wrapper.orderByDesc(Order::getRefundedAt);
+        } else {
+            wrapper.orderByAsc(Order::getRefundingAt).orderByAsc(Order::getOrderNo);
+        }
+        return wrapper;
+    }
+
+    private List<RefundRow> toRefundRows(List<Order> orders) {
+        List<RefundRow> rows = new ArrayList<>(orders.size());
+        LocalDate today = clock.today();
+        for (Order order : orders) {
+            int total = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
+            int actual = order.getRefundAmount() == null ? total : order.getRefundAmount();
+            boolean refunded = PayStatus.REFUNDED.equals(order.getPayStatus());
+            long pendingDays = 0;
+            if (!refunded && order.getRefundingAt() != null) {
+                pendingDays = Math.max(0, today.toEpochDay() - order.getRefundingAt().toLocalDate().toEpochDay());
+            }
+            // 少退了钱却没说为什么：这是月底最容易被追问的一行，页面上标黄
+            int diff = refunded ? total - actual : 0;
+            boolean diffUnexplained = diff != 0
+                    && (order.getRefundRemark() == null || order.getRefundRemark().isBlank());
+            rows.add(new RefundRow(
+                    order.getId(),
+                    order.getOrderNo(),
+                    order.getAddressSnapshot() == null ? null : order.getAddressSnapshot().contactName(),
+                    order.getServeDate() == null ? null : order.getServeDate().toString(),
+                    total,
+                    refunded ? actual : null,
+                    diff,
+                    order.getRefundMethod(),
+                    refunded ? PayMethod.label(order.getRefundMethod()) : null,
+                    order.getRefundReason(),
+                    refunded ? RefundReason.label(order.getRefundReason()) : null,
+                    order.getRefundRemark(),
+                    order.getPayStatus(),
+                    PayStatus.label(order.getPayStatus()),
+                    order.getRefundingAt(),
+                    pendingDays,
+                    order.getRefundedAt(),
+                    order.getRefundOperator(),
+                    order.getRefundOperator() == null || order.getRefundOperator() == 0L
+                            ? "系统" : operatorNameOf(order.getRefundOperator()),
+                    diffUnexplained,
+                    // 逾期判定放后端：阈值是配置项，前端硬编码一份迟早跟配置对不上
+                    !refunded && pendingDays >= refundOverdueDays));
+        }
+        return rows;
+    }
+
+    /** 操作人名称：查不到（账号已删）就退回「未知用户」，不显示空白 */
+    private String operatorNameOf(Long operatorId) {
+        if (operatorId == null) {
+            return null;
+        }
+        var user = userMapper.selectById(operatorId);
+        return user == null ? "未知用户" : user.getNickName();
+    }
+
+    /**
+     * 导出台账（P0-3）。不分页：单店几百笔的量级，一次写完最省事。
+     */
+    public byte[] exportRefunds(String tab) {
+        List<Order> orders = orderMapper.selectList(refundQuery(tab, null));
+        List<RefundRow> rows = toRefundRows(orders);
+        List<RefundExcelRow> excel = new ArrayList<>(rows.size());
+        for (RefundRow row : rows) {
+            excel.add(new RefundExcelRow(row.orderNo(),
+                    row.serveDate() == null ? "" : row.serveDate(),
+                    row.contactName() == null ? "自取顾客" : row.contactName(),
+                    yuan(row.totalAmount()),
+                    row.refundAmount() == null ? "" : yuan(row.refundAmount()),
+                    row.diff() == 0 ? "" : yuan(row.diff()),
+                    row.refundReasonLabel() == null ? "未记录" : row.refundReasonLabel(),
+                    row.refundMethodLabel() == null ? "未记录" : row.refundMethodLabel(),
+                    row.refundRemark() == null ? "" : row.refundRemark(),
+                    row.payStatusLabel(),
+                    "refunding".equals(row.payStatus()) ? row.pendingDays() + " 天" : "",
+                    row.refundedAt() == null ? "" : row.refundedAt().toLocalDate().toString(),
+                    row.operatorName() == null ? "" : row.operatorName()));
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (com.alibaba.excel.ExcelWriter writer = com.alibaba.excel.EasyExcel.write(out).build()) {
+            writer.write(excel, com.alibaba.excel.EasyExcel
+                    .writerSheet(0, "refunded".equals(tab) ? "已退款" : "待退款")
+                    .head(RefundExcelRow.class).build());
+        }
+        return out.toByteArray();
+    }
+
     /** 分转「12.50 元」，只用于给用户看的文案；对账一律用分 */
     private static String yuanText(int cent) {
         return String.format("%.2f 元", cent / 100.0);
+    }
+
+    /** 去空白并归一：空串一律变 null，避免「填了空格就等于填了」这种假通过 */
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /* ==================== 取消申请审批 ==================== */
@@ -854,6 +1263,15 @@ public class OrderAdminService {
             statusLogService.record(orderId, OrderTransition.CANCEL_APPROVED.logAction(),
                     order.getStatus(), OrderTransition.CANCEL_APPROVED.target(),
                     trimmedRemark, actorId, source, now);
+            // 同意取消 = 这单的应收没了，与拒单同一条规则（P0-1）。
+            // 备注是可选的，没填就写清「谁同意的」，而不是留一行空白原因
+            snapshotService.recordOrderStatusChange(order, order.getStatus(),
+                    OrderTransition.CANCEL_APPROVED.target(),
+                    trimmedRemark == null
+                            ? (CancelRequest.AUTO_APPROVED.equals(result)
+                            ? "超时未处理，系统自动同意取消" : "商家同意取消（未填备注）")
+                            : trimmedRemark,
+                    actorId);
             orderService.releaseStock(order);
             orderService.moveToRefundingIfPaid(orderId);
         } else {
@@ -951,6 +1369,134 @@ public class OrderAdminService {
     public record AdminOrderRow(OrderService.OrderView order, String userNickName, String userPhone,
                                 String contactPhone, PrintInfo print,
                                 List<PrintService.PrintRecordRow> printRecords) {
+    }
+
+    /**
+     * 退款台账的一行（P0-3）。
+     *
+     * @param refundAmount      实退金额；待退的单为 null（还没退）
+     * @param diff              应退 − 实退，已退的单才有值
+     * @param pendingDays       挂了几天，从进入待退款算起；已退的单为 0
+     * @param diffUnexplained   少退了钱且没写备注：这是月底最容易被追问的一行，页面标黄
+     */
+    public record RefundRow(Long orderId, String orderNo, String contactName, String serveDate,
+                            int totalAmount, Integer refundAmount, int diff,
+                            String refundMethod, String refundMethodLabel,
+                            String refundReason, String refundReasonLabel,
+                            String refundRemark, String payStatus, String payStatusLabel,
+                            LocalDateTime refundingAt, long pendingDays,
+                            LocalDateTime refundedAt, Long refundOperator, String operatorName,
+                            boolean diffUnexplained,
+                            /** 超过阈值还没退：由后端按配置判定，前端只认这个标志，不重复算 */
+                            boolean overdue) {
+    }
+
+    /** 退款台账导出行 */
+    @com.alibaba.excel.annotation.write.style.ColumnWidth(18)
+    public static class RefundExcelRow {
+
+        @com.alibaba.excel.annotation.ExcelProperty("订单号")
+        private String orderNo;
+        @com.alibaba.excel.annotation.ExcelProperty("供餐日")
+        private String serveDate;
+        @com.alibaba.excel.annotation.ExcelProperty("顾客")
+        private String contactName;
+        @com.alibaba.excel.annotation.ExcelProperty("订单金额")
+        private String totalAmount;
+        @com.alibaba.excel.annotation.ExcelProperty("实退金额")
+        private String refundAmount;
+        @com.alibaba.excel.annotation.ExcelProperty("差额")
+        private String diff;
+        @com.alibaba.excel.annotation.ExcelProperty("退款原因")
+        private String refundReason;
+        @com.alibaba.excel.annotation.ExcelProperty("退款方式")
+        private String refundMethod;
+        @com.alibaba.excel.annotation.ExcelProperty("备注")
+        @com.alibaba.excel.annotation.write.style.ColumnWidth(32)
+        private String refundRemark;
+        @com.alibaba.excel.annotation.ExcelProperty("状态")
+        private String payStatus;
+        @com.alibaba.excel.annotation.ExcelProperty("挂了多久")
+        private String pending;
+        @com.alibaba.excel.annotation.ExcelProperty("退款日期")
+        private String refundedDate;
+        @com.alibaba.excel.annotation.ExcelProperty("操作人")
+        private String operatorName;
+
+        public RefundExcelRow() {
+        }
+
+        public RefundExcelRow(String orderNo, String serveDate, String contactName,
+                              String totalAmount, String refundAmount, String diff,
+                              String refundReason, String refundMethod, String refundRemark,
+                              String payStatus, String pending, String refundedDate,
+                              String operatorName) {
+            this.orderNo = orderNo;
+            this.serveDate = serveDate;
+            this.contactName = contactName;
+            this.totalAmount = totalAmount;
+            this.refundAmount = refundAmount;
+            this.diff = diff;
+            this.refundReason = refundReason;
+            this.refundMethod = refundMethod;
+            this.refundRemark = refundRemark;
+            this.payStatus = payStatus;
+            this.pending = pending;
+            this.refundedDate = refundedDate;
+            this.operatorName = operatorName;
+        }
+
+        public String getOrderNo() {
+            return orderNo;
+        }
+
+        public String getServeDate() {
+            return serveDate;
+        }
+
+        public String getContactName() {
+            return contactName;
+        }
+
+        public String getTotalAmount() {
+            return totalAmount;
+        }
+
+        public String getRefundAmount() {
+            return refundAmount;
+        }
+
+        public String getDiff() {
+            return diff;
+        }
+
+        public String getRefundReason() {
+            return refundReason;
+        }
+
+        public String getRefundMethod() {
+            return refundMethod;
+        }
+
+        public String getRefundRemark() {
+            return refundRemark;
+        }
+
+        public String getPayStatus() {
+            return payStatus;
+        }
+
+        public String getPending() {
+            return pending;
+        }
+
+        public String getRefundedDate() {
+            return refundedDate;
+        }
+
+        public String getOperatorName() {
+            return operatorName;
+        }
     }
 
     /**

@@ -96,4 +96,32 @@ public class ServeDateClock {
     public boolean isOrderable(LocalDate serveDate) {
         return serveDate.equals(tomorrow()) && !isCutoff(serveDate) && !isClosed(serveDate);
     }
+
+    /**
+     * 允许结账的最晚供餐日 = 今天 + 配置值（默认 0，即只能结今天及更早）。
+     *
+     * <p><b>方向</b>：配置值是把边界**往后放** N 天，不是往前补 N 天 ——
+     * 昨天、前天本来就能结，没有「提前多少天」这回事。
+     *
+     * <p>正常营业只能是今天：明天那一批还没送出去，冻结下来的不是成交，是计划。
+     * 放宽只为一件事 —— 次日预订制下，手上真正有单的是明天那批，
+     * 不放宽就没法在当天验收结账流程，只能干等一天。
+     *
+     * <p>上限卡在 {@value ConfigKey#FINANCE_CLOSE_AHEAD_DAYS_MAX} 天：配置被手工改脏成 365 时，
+     * 不能顺带把一整年的账都变成「可以提前冻结」。
+     */
+    public LocalDate latestCloseable() {
+        int ahead = configService.getInt(ConfigKey.FINANCE_CLOSE_AHEAD_DAYS,
+                ConfigKey.FINANCE_CLOSE_AHEAD_DAYS_DEFAULT);
+        if (ahead < 0) {
+            log.warn("「结账最晚可到」配置为 {} 天后，越界按下限 0 处理", ahead);
+            return today();
+        }
+        if (ahead > ConfigKey.FINANCE_CLOSE_AHEAD_DAYS_MAX) {
+            log.warn("「结账最晚可到」配置为 {} 天后，越界按上限 {} 处理", ahead,
+                    ConfigKey.FINANCE_CLOSE_AHEAD_DAYS_MAX);
+            return today().plusDays(ConfigKey.FINANCE_CLOSE_AHEAD_DAYS_MAX);
+        }
+        return today().plusDays(ahead);
+    }
 }

@@ -208,6 +208,9 @@ CREATE TABLE IF NOT EXISTS `order` (
     `refund_operator`  BIGINT               DEFAULT NULL COMMENT '标记退款的操作人，防重复退；系统操作写 0',
     `refund_amount`    INT                  DEFAULT NULL COMMENT '实际退款金额（分）；为空表示 v3.49 之前的历史单，按 total_amount 对待',
     `refund_remark`    VARCHAR(200)         DEFAULT NULL COMMENT '退款备注：退到哪个账户、为什么少退',
+    `refunding_at`     DATETIME             DEFAULT NULL COMMENT '转入待退款的时间：退款台账按它算「挂了多久」，比用 updated_at 准',
+    `refund_method`    VARCHAR(64)          DEFAULT NULL COMMENT '退款方式：字典 pay_method 的 item_value。渠道净额（收 − 退）靠它',
+    `refund_reason`    VARCHAR(32)          DEFAULT NULL COMMENT '退款原因：cancel/undelivered/quality/duplicate/other；历史单为空表示未记录',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_order_no` (`order_no`),
     UNIQUE KEY `uk_order_request` (`request_id`),
@@ -219,7 +222,9 @@ CREATE TABLE IF NOT EXISTS `order` (
     -- 超时未转账扫描专用（技术文档 4.4）
     KEY `idx_order_release_scan` (`status`, `pay_status`, `stock_released`, `created_at`),
     -- 取消申请超时自动同意扫描专用
-    KEY `idx_order_cancel_scan` (`cancel_requested`, `status`, `cancel_requested_at`)
+    KEY `idx_order_cancel_scan` (`cancel_requested`, `status`, `cancel_requested_at`),
+    -- 退款台账扫描专用：跨供餐日按收款状态取待退 / 已退，按进入待退的时间排序
+    KEY `idx_order_refund_scan` (`pay_status`, `refunding_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='订单';
 
 -- -----------------------------------------------------------------------------
@@ -460,5 +465,100 @@ CREATE TABLE IF NOT EXISTS `order_print_page` (
     KEY `idx_print_serve_date` (`serve_date`),
     KEY `idx_print_batch` (`batch_no`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='标签打印记录（一行一张）';
+
+-- -----------------------------------------------------------------------------
+-- 日结快照（F-L01 / 需求 4.16 扩展）
+--
+-- 为什么要有这张表：对账视图原本「进入时实时计算」，历史供餐日的数字会被
+-- 之后的每一次改收款、退款、取消订单改写。月底跟账单对账时，账已经被重算过，
+-- 没有可固定的「当日快照」——等于只有一面会变形的镜子，没有底片。
+--
+-- 六桶各存金额与笔数（拆成列，便于排序与自校验），另存 summary_json 放
+-- FinanceSummary 全文（含渠道汇总与勾稽明细），将来加字段不必改表。
+--
+-- uk(serve_date, version)：同一天多次结账递增版本，旧版本保留不覆盖；
+-- 这个唯一键同时是并发防重 —— 连点两次、手动与兜底撞车，只会有一次落库。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `finance_daily_snapshot` (
+    `id`                  BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `serve_date`          DATE         NOT NULL COMMENT '供餐日',
+    `version`             INT          NOT NULL DEFAULT 1 COMMENT '版本号，同日每次重新结账 +1',
+    `receivable_amount`   INT          NOT NULL DEFAULT 0 COMMENT '应收（分）',
+    `receivable_count`    INT          NOT NULL DEFAULT 0 COMMENT '应收笔数',
+    `paid_amount`         INT          NOT NULL DEFAULT 0 COMMENT '已确认收款（分）',
+    `paid_count`          INT          NOT NULL DEFAULT 0,
+    `unpaid_amount`       INT          NOT NULL DEFAULT 0 COMMENT '未收款（分）',
+    `unpaid_count`        INT          NOT NULL DEFAULT 0,
+    `claimed_amount`      INT          NOT NULL DEFAULT 0 COMMENT '用户声称已付款（分）',
+    `claimed_count`       INT          NOT NULL DEFAULT 0,
+    `refunding_amount`    INT          NOT NULL DEFAULT 0 COMMENT '待退款（分）',
+    `refunding_count`     INT          NOT NULL DEFAULT 0,
+    `refunded_amount`     INT          NOT NULL DEFAULT 0 COMMENT '已退款（实际退出去的钱，分）',
+    `refunded_count`      INT          NOT NULL DEFAULT 0,
+    `order_count`         INT          NOT NULL DEFAULT 0 COMMENT '当日订单总数（含已取消）',
+    `check_net_receivable` INT         NOT NULL DEFAULT 0 COMMENT '结账时的净应收（分）',
+    `check_net_received`  INT          NOT NULL DEFAULT 0 COMMENT '结账时的净已收（分）',
+    `check_difference`    INT          NOT NULL DEFAULT 0 COMMENT '结账时的勾稽差额（分）；不为 0 说明当天就是不平的，页面标红',
+    `no_order`            TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '当日无订单：也结账，避免每天被重复扫到',
+    `trigger_type`        VARCHAR(16)  NOT NULL COMMENT 'auto 兜底自动 / manual 手动 / reopen 重新结账',
+    `operator_id`         BIGINT       NOT NULL DEFAULT 0 COMMENT '操作人；兜底任务写 0（与 refund_operator 的约定一致）',
+    `reason`              VARCHAR(200)          DEFAULT NULL COMMENT '重新结账原因，v1 手动结账时为空',
+    `summary_json`        JSON                  DEFAULT NULL COMMENT 'FinanceSummary 全文（六桶 + 渠道汇总 + 勾稽明细）',
+    `created_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '结账时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_snapshot_date_version` (`serve_date`, `version`),
+    KEY `idx_snapshot_created` (`created_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='日结快照（一天一版，重结留旧版）';
+
+-- -----------------------------------------------------------------------------
+-- 快照明细（一行一单）
+--
+-- 只存汇总答不了「那天到底是哪 20 单」—— 订单表的现状早被后续操作改过，
+-- 事后补不出来。存明细之后，「切到 v1 查看」看到的才是 v1 那一刻的状态，
+-- 否则版本切换只是个装饰品（点得动，看到的还是现在）。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `finance_snapshot_order` (
+    `id`            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `snapshot_id`   BIGINT      NOT NULL COMMENT '所属快照版本',
+    `order_id`      BIGINT      NOT NULL COMMENT '订单主键',
+    `order_no`      VARCHAR(32) NOT NULL COMMENT '订单号快照',
+    `total_amount`  INT         NOT NULL DEFAULT 0 COMMENT '金额（分）',
+    `status`        VARCHAR(24) NOT NULL COMMENT '结账那一刻的订单状态',
+    `pay_status`    VARCHAR(16) NOT NULL COMMENT '结账那一刻的收款状态',
+    `refund_amount` INT         NOT NULL DEFAULT 0 COMMENT '结账那一刻的实际退款额（分）',
+    `pay_method`    VARCHAR(64)          DEFAULT NULL COMMENT '结账那一刻的收款方式',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_snapshot_order` (`snapshot_id`, `order_id`),
+    KEY `idx_snapshot_order_no` (`order_no`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='日结快照明细（一单一行）';
+
+-- -----------------------------------------------------------------------------
+-- 结账后的差异调整
+--
+-- 分两档：surcharge（补收，欠 → 收，不弹框，系统自动标）与
+-- correct（改账：回退、退款额变、方式变、订单被取消/拒单，强制填原因）。
+-- 分档不是为某个钟点打的补丁 —— 结账之后世界还在变，跟几点结无关。
+--
+-- snapshot_id 决定归属：v1 期间产生的调整挂在 v1 上，重结成 v2 之后
+-- 新调整挂 v2。删除版本时一起走，查询时天然按版本分组。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `finance_snapshot_adjust` (
+    `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `snapshot_id`  BIGINT       NOT NULL COMMENT '归属的快照版本（当时最新的一版）',
+    `serve_date`   DATE         NOT NULL COMMENT '供餐日，冗余便于按日查',
+    `order_id`     BIGINT       NOT NULL COMMENT '订单主键',
+    `order_no`     VARCHAR(32)  NOT NULL COMMENT '订单号快照',
+    `field`        VARCHAR(32)  NOT NULL COMMENT '变化字段：pay_status/refund_amount/pay_method/status',
+    `before_value` VARCHAR(64)           DEFAULT NULL COMMENT '原值',
+    `after_value`  VARCHAR(64)           DEFAULT NULL COMMENT '新值',
+    `tag`          VARCHAR(16)  NOT NULL COMMENT 'surcharge 补收 / correct 改账',
+    `reason`       VARCHAR(200)          DEFAULT NULL COMMENT '原因；correct 档必填，surcharge 档为空',
+    `operator_id`  BIGINT       NOT NULL DEFAULT 0 COMMENT '操作人，系统为 0',
+    `created_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_adjust_snapshot` (`snapshot_id`),
+    KEY `idx_adjust_date` (`serve_date`),
+    KEY `idx_adjust_order_no` (`order_no`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='结账后的差异调整（补收 / 改账）';
 
 SET FOREIGN_KEY_CHECKS = 1;

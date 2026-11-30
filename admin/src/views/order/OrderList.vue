@@ -179,11 +179,36 @@
           <el-descriptions-item label="订单状态">{{ detail.order.statusLabel }}</el-descriptions-item>
           <el-descriptions-item label="收款状态">{{ detail.order.payStatusLabel }}</el-descriptions-item>
           <el-descriptions-item label="收款方式">{{ detail.order.payMethodLabel || '未申报' }}</el-descriptions-item>
-          <el-descriptions-item v-if="detail.order.payStatus === 'refunded'" label="实际退款" :span="2">
-            ¥{{ yuan(detail.order.refundAmount ?? detail.order.totalAmount) }}
-            <span v-if="detail.order.refundRemark" class="remark-text">
-              备注：{{ detail.order.refundRemark }}
-            </span>
+          <!--
+            退款留痕（v3.71）：只说「退了 80 元」等于把后续核对全推给退款台账。
+            金额 / 方式 / 原因 / 时间 / 经办人五项齐了，详情页才能独立支撑一次复盘。
+            未退款状态整块不渲染 —— 不要拿「已退款」去补默认值，那会把「没退过」
+            显示成「退了但没记方式」。
+          -->
+          <el-descriptions-item
+            v-if="detail.order.payStatus === 'refunded'"
+            label="退款信息"
+            :span="2"
+          >
+            <div>
+              实退 ¥{{ yuan(detail.order.refundAmount ?? detail.order.totalAmount) }}
+              <span
+                v-if="
+                  detail.order.refundAmount != null &&
+                  detail.order.refundAmount < detail.order.totalAmount
+                "
+                class="muted"
+              >
+                （订单合计 ¥{{ yuan(detail.order.totalAmount) }}，差额不退）
+              </span>
+            </div>
+            <div class="muted">
+              {{ detail.order.refundMethodLabel || '方式未记录' }}
+              · {{ detail.order.refundReasonLabel || '原因未记录' }}
+              <template v-if="detail.order.refundedAt">· {{ fmtTime(detail.order.refundedAt) }}</template>
+              <template v-if="detail.order.refundOperatorName">· 经办 {{ detail.order.refundOperatorName }}</template>
+            </div>
+            <div v-if="detail.order.refundRemark" class="muted">备注：{{ detail.order.refundRemark }}</div>
           </el-descriptions-item>
           <el-descriptions-item label="取餐码">{{ detail.order.pickupCode || '—' }}</el-descriptions-item>
           <el-descriptions-item label="取餐时段">{{ detail.order.pickupSlot || '—' }}</el-descriptions-item>
@@ -304,7 +329,7 @@
             class="muted"
           >用户已申请取消，请先同意或驳回再出餐</span>
           <el-button
-            v-if="detail.order.payStatus !== 'paid' && detail.order.payStatus !== 'refunded' && auth.has('order.payment')"
+            v-if="detail.order.payStatus !== 'paid' && detail.order.payStatus !== 'refunded' && detail.order.payStatus !== 'refunding' && auth.has('order.payment')"
             type="success"
             plain
             @click="onPayment(detail, 'confirm')"
@@ -312,11 +337,11 @@
             确认收款
           </el-button>
           <el-button
-            v-if="detail.order.payStatus === 'paid' && auth.has('order.payment')"
+            v-if="(detail.order.payStatus === 'paid' || detail.order.payStatus === 'claimed') && auth.has('order.payment')"
             plain
             @click="onPayment(detail, 'revert')"
           >
-            回退收款
+            {{ detail.order.payStatus === 'claimed' ? '核实未收款' : '回退收款' }}
           </el-button>
           <el-button
             v-if="detail.order.payStatus === 'refunding' && auth.has('order.payment')"
@@ -325,6 +350,17 @@
             @click="onPayment(detail, 'refund')"
           >
             标记已退款
+          </el-button>
+          <!--
+            撤销待退款（v3.70）：拒单时把「钱收到没有」点错了，这单就挂在待退款里。
+            不给这条回头路，只能标「已退款」（钱根本没退过）或者让虚账一直占着台账。
+          -->
+          <el-button
+            v-if="detail.order.payStatus === 'refunding' && auth.has('order.payment')"
+            plain
+            @click="onVoidRefunding(detail)"
+          >
+            其实没收到，撤销
           </el-button>
           <el-button v-if="detail.order.cancelRequested && auth.has('order.accept')" type="warning" plain @click="onCancelRequest(true)">
             同意取消
@@ -336,11 +372,28 @@
       </div>
     </el-drawer>
 
-    <!-- 批量拒单：一条原因给整批。典型场景是「明天停业」「主菜缺料」，逐单填一遍等于把最痛的那一步留着 -->
-    <el-dialog v-model="rejectDialog" title="批量拒单" width="440px">
+    <!--
+      拒单（单笔与批量共用一套）。
+      批量场景是一条原因给整批：典型是「明天停业」「主菜缺料」，逐单填一遍等于把最痛的那步留着。
+
+      v3.69 起多一件事：「用户声称已付款」的单必须回答一次钱收到没有 ——
+      选具体收款方式 = 钱确实到了（进待退款，并记下从哪个口袋进的）；
+      选「没收到」= 用户报了但没付（销掉申报、按未收款结案，待退款里不会多一笔）。
+    -->
+    <el-dialog
+      v-model="rejectDialog"
+      :title="rejectTargets.length > 1 ? '批量拒单' : '拒单'"
+      width="460px"
+    >
       <div class="pay-tip">
-        将对选中的 {{ selected.length }} 单填写同一条拒单原因，顾客在订单详情里会看到这句话。
-        拒单会释放份数；已收钱的单同时转入「待退款」。
+        <template v-if="rejectTargets.length > 1">
+          将对选中的 {{ rejectTargets.length }} 单填写同一条拒单原因，顾客在订单详情里会看到这句话。
+        </template>
+        拒单会释放份数。
+        <template v-if="rejectNeedsReceipt">
+          其中 <b>{{ rejectClaimedCount }}</b> 单用户申报了「已付款」，钱到底收到没有系统不知道，
+          必须由你确认 —— 这个答案决定账上是「多一笔要退的钱」还是「什么都没发生」。
+        </template>
       </div>
       <el-input
         v-model="rejectReason"
@@ -350,9 +403,18 @@
         show-word-limit
         placeholder="如：明天店面停业，无法供应"
       />
+      <div v-if="rejectNeedsReceipt" class="reject-receipt">
+        <div class="reject-receipt-title">这笔钱收到了吗？</div>
+        <el-radio-group v-model="rejectReceive">
+          <el-radio v-for="item in payMethodOptions" :key="item.value" :label="item.value">
+            收到了 · {{ item.label }}
+          </el-radio>
+          <el-radio label="none">没收到，按未收款结案</el-radio>
+        </el-radio-group>
+      </div>
       <template #footer>
         <el-button @click="rejectDialog = false">取消</el-button>
-        <el-button type="danger" :loading="rejecting" @click="submitBatchReject">确定拒单</el-button>
+        <el-button type="danger" :loading="rejecting" @click="submitReject">确定拒单</el-button>
       </template>
     </el-dialog>
 
@@ -371,6 +433,27 @@
             <template #append>元</template>
           </el-input>
         </el-form-item>
+        <!-- P0-3：方式与原因必填。它们不是备注的替代品 —— 渠道净额与原因统计都靠这两列 -->
+        <el-form-item label="退款方式">
+          <el-select v-model="refundMethod" style="width: 100%">
+            <el-option
+              v-for="item in payMethodOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="退款原因">
+          <el-select v-model="refundReason" style="width: 100%">
+            <el-option
+              v-for="item in refundReasonOptions"
+              :key="item.code"
+              :label="item.label"
+              :value="item.code"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="退款备注">
           <el-input
             v-model="refundRemark"
@@ -385,6 +468,32 @@
       <template #footer>
         <el-button @click="refundDialog = false">取消</el-button>
         <el-button type="primary" :loading="refunding" @click="submitRefund">确认已退款</el-button>
+      </template>
+    </el-dialog>
+
+    <!--
+      撤销待退款（v3.70）。
+      这个动作只在「核实过钱确实没到」时用 —— 撤销后这单回到未收款，
+      待退款台账里不再有它，净已收也跟着少一笔。原因原样发给顾客。
+    -->
+    <el-dialog v-model="voidRefundingDialog" title="撤销待退款" width="440px">
+      <div class="pay-tip">
+        撤销后这单改回「未收款」：<b>待退款里不再有它，已收也少一笔</b>。
+        只在你核对过账单、确认钱没到账时才用；顾客会收到一条说明。
+      </div>
+      <el-input
+        v-model="voidRefundingReason"
+        type="textarea"
+        :rows="3"
+        maxlength="200"
+        show-word-limit
+        placeholder="如：核对微信账单，没有这笔进账"
+      />
+      <template #footer>
+        <el-button @click="voidRefundingDialog = false">取消</el-button>
+        <el-button type="danger" :loading="voidRefundingSubmitting" @click="submitVoidRefunding">
+          确认撤销
+        </el-button>
       </template>
     </el-dialog>
 
@@ -418,10 +527,21 @@
     <!--
       回退收款必须填原因（v3.50）：原因原样进用户的站内消息。
       不填原因就回退，用户只看到「未收款」，不知道发生了什么，只能再来问一遍。
+
+      v3.69 起这个入口也接「用户声称已付款」的单：那才是「用户说付了、商家查不到」的
+      原始场景，此前只放开 paid，等于把最需要它的一堆单挡在门外。
     -->
-    <el-dialog v-model="revertDialog" title="回退为未收款" width="420px">
+    <el-dialog
+      v-model="revertDialog"
+      :title="revertFromClaimed ? '核实未收款' : '回退为未收款'"
+      width="420px"
+    >
       <div class="pay-tip">
-        回退后该单会重新变为「未收款」，并给顾客发一条站内消息说明原因。
+        <template v-if="revertFromClaimed">
+          这单顾客申报了「已付款」，但你还没确认收到。核实后确实没收到，就走这里把它改回「未收款」，
+          顾客会收到一条说明；后来发现钱到了，请改用「确认收款」。
+        </template>
+        <template v-else>回退后该单会重新变为「未收款」，并给顾客发一条站内消息说明原因。</template>
       </div>
       <el-form label-width="88px">
         <el-form-item label="回退原因">
@@ -437,7 +557,9 @@
       </el-form>
       <template #footer>
         <el-button @click="revertDialog = false">取消</el-button>
-        <el-button type="primary" :loading="reverting" @click="submitRevert">确认回退</el-button>
+        <el-button type="primary" :loading="reverting" @click="submitRevert">
+          {{ revertFromClaimed ? '确认未收到' : '确认回退' }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -515,19 +637,47 @@ const userClaimedMethod = ref('');
 const rejectDialog = ref(false);
 const rejectReason = ref('');
 const rejecting = ref(false);
+/** 本次要拒的订单行：单笔 1 条、批量 N 条，共用一套弹窗与提交逻辑 */
+const rejectTargets = ref([]);
+/** 收款核实：'' 还没选 / 'none' 没收到 / 其余是字典 pay_method 的存值 */
+const rejectReceive = ref('');
+/** 待拒的单里有几单是「用户声称已付款」—— 只有这些才需要回答收款情况 */
+const rejectClaimedCount = computed(
+  () => rejectTargets.value.filter((row) => row.order.payStatus === 'claimed').length
+);
+const rejectNeedsReceipt = computed(() => rejectClaimedCount.value > 0);
 
 /** 退款：金额默认订单合计（单位元，输入框里给人看的是元，提交时换成分） */
-const refundDialog = ref(false);const refundTargetId = ref(null);
+const refundDialog = ref(false);
+const refundTargetId = ref(null);
 const refundTotal = ref(0);
 const refundAmount = ref('');
 const refundRemark = ref('');
+/** P0-3：方式和原因必填。默认微信 + 订单取消，多数时候不用动 */
+const refundMethod = ref('wechat');
+const refundReason = ref('cancel');
+const refundReasonOptions = ref([
+  { code: 'cancel', label: '订单取消' },
+  { code: 'undelivered', label: '漏送少送' },
+  { code: 'quality', label: '质量问题' },
+  { code: 'duplicate', label: '重复付款' },
+  { code: 'other', label: '其他' },
+]);
 const refunding = ref(false);
+
+/** 撤销待退款：核实后其实没收到，待退款 → 未收款。原因必填，顾客会看到 */
+const voidRefundingDialog = ref(false);
+const voidRefundingTargetId = ref(null);
+const voidRefundingReason = ref('');
+const voidRefundingSubmitting = ref(false);
 
 /** 回退收款（v3.50）：必填原因，会写进时间轴并原样发给顾客 */
 const revertDialog = ref(false);
 const revertTargetId = ref(null);
 const revertReason = ref('');
 const reverting = ref(false);
+/** 这单回退前是「用户声称已付款」还是「已确认收款」：决定弹窗讲的是核实还是纠错 */
+const revertFromClaimed = ref(false);
 
 /** 字典没加载出来时的兜底：初始三项，与服务端 PayMethod 常量一致 */
 const PAY_METHOD_FALLBACK = [
@@ -557,6 +707,11 @@ const logError = ref(false);
 function yuan(cents) {
   const value = Number(cents || 0);
   return (value / 100).toFixed(2);
+}
+
+/** 时间点显示到分钟：2026-11-29T18:20:15 → 11-29 18:20，与退款台账同口径 */
+function fmtTime(value) {
+  return value ? String(value).slice(5, 16).replace('T', ' ') : '—';
 }
 
 /** 状态筛选选项：字典里停用的项不会出现，顺序按字典 sort */
@@ -804,21 +959,12 @@ function onBatchAccept() {
     });
 }
 
+/** 单笔拒单：与批量共用弹窗，区别只是目标只有这一单 */
 function onReject(row) {
-  ElMessageBox.prompt('拒单原因会展示给顾客，请写清楚（必填）', '拒单', {
-    inputPlaceholder: '如：明天备料不足，无法供应',
-    inputValidator: (value) => (value && value.trim() ? true : '必须填写拒单原因'),
-  })
-    .then(({ value }) => {
-      http
-        .post('/admin/order/reject', { orderId: row.order.orderId, reason: value.trim() })
-        .then(() => {
-          ElMessage.success('已拒单');
-          refreshDetail();
-        })
-        .catch(() => {});
-    })
-    .catch(() => {});
+  rejectTargets.value = [row];
+  rejectReason.value = '';
+  rejectReceive.value = '';
+  rejectDialog.value = true;
 }
 
 function onPayment(row, action) {
@@ -842,6 +988,8 @@ function onPayment(row, action) {
     refundTargetId.value = row.order.orderId;
     refundTotal.value = row.order.totalAmount || 0;
     refundAmount.value = ((Number(row.order.totalAmount) || 0) / 100).toFixed(2);
+    refundMethod.value = 'wechat';
+    refundReason.value = 'cancel';
     refundRemark.value = '';
     refundDialog.value = true;
     return;
@@ -849,6 +997,7 @@ function onPayment(row, action) {
   // 回退必须先填原因（v3.50）：原因会原样进用户的站内消息，不能再点一下「确定」就完事
   if (action === 'revert') {
     revertTargetId.value = row.order.orderId;
+    revertFromClaimed.value = row.order.payStatus === 'claimed';
     revertReason.value = '';
     revertDialog.value = true;
   }
@@ -874,7 +1023,7 @@ function submitRevert() {
       reason,
     })
     .then(() => {
-      ElMessage.success('已回退为未收款');
+      ElMessage.success(revertFromClaimed.value ? '已改为未收款' : '已回退为未收款');
       revertDialog.value = false;
       refreshDetail();
     })
@@ -890,40 +1039,66 @@ function openBatchReject() {
     ElMessage.warning('请先勾选要拒单的订单');
     return;
   }
+  rejectTargets.value = selected.value.slice();
   rejectReason.value = '';
+  rejectReceive.value = '';
   rejectDialog.value = true;
 }
 
 /**
- * 提交批量拒单。
+ * 提交拒单（单笔与批量同一条路）。
  *
- * 服务端逐单走单笔拒单同一条路径，状态已变的单会跳过并列出来 ——
- * 这里把跳过的原因原样展示，商家自己决定要不要重试。
+ * 单笔走 /admin/order/reject，批量走 /admin/order/reject-batch；后者逐单调用前者的
+ * 同一段服务端逻辑，状态已变的单会跳过并列出来，这里把原因原样展示。
+ *
+ * 「用户声称已付款」的单必须带收款核实：不选就不提交 —— 这个值决定这单是进待退款
+ * 还是按未收款结案，随手给个默认值等于替商家下结论。
  */
-function submitBatchReject() {
+function submitReject() {
   const reason = (rejectReason.value || '').trim();
   if (!reason) {
     ElMessage.warning('请填写拒单原因');
     return;
   }
-  const orderIds = selected.value.map((row) => row.order.orderId);
+  if (rejectNeedsReceipt.value && !rejectReceive.value) {
+    ElMessage.warning('这批里有用户申报已付款的单，请先确认钱收到没有');
+    return;
+  }
+  const single = rejectTargets.value.length === 1;
+  const payload = { reason };
+  if (rejectNeedsReceipt.value) {
+    payload.receiveMethod = rejectReceive.value;
+  }
   rejecting.value = true;
-  http
-    .post('/admin/order/reject-batch', { orderIds, reason })
+  const request = single
+    ? http.post('/admin/order/reject', {
+      orderId: rejectTargets.value[0].order.orderId,
+      ...payload,
+    })
+    : http.post('/admin/order/reject-batch', {
+      orderIds: rejectTargets.value.map((row) => row.order.orderId),
+      ...payload,
+    });
+  request
     .then((result) => {
-      const done = (result.rejected || []).length;
-      const skipped = result.skipped || [];
-      // 同上：全都跳过时不弹「已拒单 0 单」，跳过原因由下面的弹窗负责说明
-      if (done > 0) {
-        ElMessage.success('已拒单 ' + done + ' 单' + (skipped.length ? '，跳过 ' + skipped.length + ' 单' : ''));
-      }
-      if (skipped.length) {
-        ElMessageBox.alert(skipped.join('\n'), '这些单没处理', { type: 'warning' })
-          .catch(() => {});
+      if (single) {
+        ElMessage.success('已拒单');
+        refreshDetail();
+      } else {
+        const done = (result.rejected || []).length;
+        const skipped = result.skipped || [];
+        // 同上：全都跳过时不弹「已拒单 0 单」，跳过原因由下面的弹窗负责说明
+        if (done > 0) {
+          ElMessage.success('已拒单 ' + done + ' 单' + (skipped.length ? '，跳过 ' + skipped.length + ' 单' : ''));
+        }
+        if (skipped.length) {
+          ElMessageBox.alert(skipped.join('\n'), '这些单没处理', { type: 'warning' })
+            .catch(() => {});
+        }
+        // 用 reload 而不是 load：被拒的单已经不在待接单里，留着旧的勾选会让「已选 N 单」挂在那儿
+        reload();
       }
       rejectDialog.value = false;
-      // 用 reload 而不是 load：被拒的单已经不在待接单里，留着旧的勾选会让「已选 N 单」挂在那儿
-      reload();
     })
     .catch(() => {})
     .finally(() => {
@@ -951,6 +1126,8 @@ function submitRefund() {
     .post('/admin/order/refund', {
       orderId: refundTargetId.value,
       refundAmount: cent,
+      refundMethod: refundMethod.value,
+      refundReason: refundReason.value,
       refundRemark: (refundRemark.value || '').trim() || null,
     })
     .then(() => {
@@ -961,6 +1138,42 @@ function submitRefund() {
     .catch(() => {})
     .finally(() => {
       refunding.value = false;
+    });
+}
+
+/**
+ * 撤销待退款（v3.70）：核实后其实没收到这笔钱。
+ *
+ * 拒单时把「钱收到没有」点错了（该选「没收到」却选了微信），这单会一直挂在待退款里；
+ * 没有这个入口只能标「已退款」，等于记一笔根本没发生的退款。
+ * 原因必填 —— 顾客那边看着「待退款」，变回未收款必须给个说法。
+ */
+function onVoidRefunding(row) {
+  voidRefundingTargetId.value = row.order.orderId;
+  voidRefundingReason.value = '';
+  voidRefundingDialog.value = true;
+}
+
+function submitVoidRefunding() {
+  const reason = (voidRefundingReason.value || '').trim();
+  if (!reason) {
+    ElMessage.warning('请填写撤销原因，顾客会看到');
+    return;
+  }
+  voidRefundingSubmitting.value = true;
+  http
+    .post('/admin/order/refunding/cancel', {
+      orderId: voidRefundingTargetId.value,
+      reason,
+    })
+    .then(() => {
+      ElMessage.success('已撤销，这单改回未收款');
+      voidRefundingDialog.value = false;
+      refreshDetail();
+    })
+    .catch(() => {})
+    .finally(() => {
+      voidRefundingSubmitting.value = false;
     });
 }
 
@@ -1078,6 +1291,22 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.6;
   color: #606266;
+}
+
+/* 收款核实：和拒单原因分开，别让人以为它是可选的备注 */
+.reject-receipt {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #fdf6ec;
+  border: 1px solid #faecd8;
+}
+
+.reject-receipt-title {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #b88230;
 }
 
 .timeline {

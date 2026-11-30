@@ -57,6 +57,8 @@ public class ConfigController {
     private static final int CEIL_COMBO_DISH_QTY = ConfigKey.COMBO_DISH_MAX_QTY_DEFAULT;
     private static final int CEIL_BATCH = ConfigKey.ORDER_BATCH_LIMIT_DEFAULT;
     private static final int CEIL_INVITE_HOURS = ConfigKey.INVITE_MAX_EXPIRE_HOURS_DEFAULT;
+    /** 「结账最晚可到」的上限：够测试就行，再多只是给误操作留空间 */
+    private static final int CEIL_CLOSE_AHEAD_DAYS = ConfigKey.FINANCE_CLOSE_AHEAD_DAYS_MAX;
 
     /** 截单时间：兼容「9:00」这种不补零的写法，与 ServeDateClock 的兼容口径一致 */
     private static final Pattern CUTOFF_PATTERN = Pattern.compile("^(\\d{1,2}):(\\d{2})$");
@@ -104,7 +106,8 @@ public class ConfigController {
      * 商家只会看到「已保存」。后台界面本来就有 min/max 与时间选择器限着，这里补的是
      * 绕过界面直接调接口那条路。**只校验结构与范围，不校验业务合理性**（例如时段具体怎么写）。
      *
-     * 六个业务限制项（份数、批量、邀请码有效期）同样卡范围，见 {@link #requireRange}。
+     * 六个业务限制项（份数、批量、邀请码有效期）与「结账最晚可到」（下限 0）同样卡范围，
+     * 见 {@link #requireRange}。
      */
     @PostMapping("/admin/config")
     @RequirePerm(Perms.CONFIG_MANAGE)
@@ -123,6 +126,8 @@ public class ConfigController {
         requireRange("盒饭内单个菜品份数", values.get(ConfigKey.COMBO_DISH_MAX_QTY), 1, CEIL_COMBO_DISH_QTY);
         requireRange("批量接单/拒单上限", values.get(ConfigKey.ORDER_BATCH_LIMIT), 1, CEIL_BATCH);
         requireRange("邀请码有效期上限", values.get(ConfigKey.INVITE_MAX_EXPIRE_HOURS), 1, CEIL_INVITE_HOURS);
+        // 这一项下限是 0（0 = 只结今天及更早，是正常值），与其他业务限制项的「下限 1」不同
+        requireRange("结账最晚可到的天数", values.get(ConfigKey.FINANCE_CLOSE_AHEAD_DAYS), 0, CEIL_CLOSE_AHEAD_DAYS);
         // 门店电话留空表示不展示拨号入口；填了就必须是可拨的号，否则用户点下去是空号
         PhoneValidator.requireShopPhone(values.get(ConfigKey.SHOP_PHONE));
         configService.setAll(values);

@@ -96,4 +96,24 @@ public final class ConfigKey {
     /** 邀请码有效期上限（小时）。720 = 30 天，防「永不过期」的码在群里长期流传 */
     public static final String INVITE_MAX_EXPIRE_HOURS = "inviteMaxExpireHours";
     public static final int INVITE_MAX_EXPIRE_HOURS_DEFAULT = 24 * 30;
+
+    /* ---------------- 对账与结账 ---------------- */
+
+    /**
+     * 结账最晚可到几天后：0 = 只能结「今天及更早」。
+     *
+     * <p><b>方向</b>：这个数是把边界**往后放** N 天，不是往前补 N 天 ——
+     * 往前（昨天、前天）本来就不受限制，没有「提前多少天」可配。
+     *
+     * <p>正常营业应保持 0：明天那一批还没送出去，冻结下来的不是成交，是计划。
+     * 设成大于 0 的唯一合理用途是**测试**——次日预订制下，手上真正有单的是明天那批，
+     * 不放宽就只能等到第二天才能验结账流程。
+     *
+     * <p>读取侧把值卡在 0~7：配错成 365 就等于把一整年的账都允许提前冻结，
+     * 而这是个一旦点下就留版本、只能靠重结纠正的动作。
+     */
+    public static final String FINANCE_CLOSE_AHEAD_DAYS = "financeCloseAheadDays";
+    public static final int FINANCE_CLOSE_AHEAD_DAYS_DEFAULT = 0;
+    /** 上限：够测就行，再多就是给误操作留空间 */
+    public static final int FINANCE_CLOSE_AHEAD_DAYS_MAX = 7;
 }

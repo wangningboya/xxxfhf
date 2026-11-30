@@ -7,10 +7,12 @@ import com.alibaba.excel.annotation.write.style.ColumnWidth;
 import com.alibaba.excel.write.metadata.WriteSheet;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.xxxfhf.meal.common.BizException;
+import com.xxxfhf.meal.finance.domain.FinanceDailySnapshot;
 import com.xxxfhf.meal.menu.ServeDateClock;
 import com.xxxfhf.meal.order.domain.Order;
 import com.xxxfhf.meal.order.domain.OrderItem;
 import com.xxxfhf.meal.order.domain.OrderStatus;
+import com.xxxfhf.meal.order.domain.PayMethod;
 import com.xxxfhf.meal.order.domain.PayStatus;
 import com.xxxfhf.meal.order.mapper.OrderMapper;
 import org.springframework.stereotype.Service;
@@ -18,7 +20,9 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 对账视图（F-4.16）。
@@ -94,7 +98,83 @@ public class FinanceService {
 
         return new FinanceSummary(date, receivable.toBucket(), paid.toBucket(), unpaid.toBucket(),
                 claimed.toBucket(), refunding.toBucket(), refunded.toBucket(), orders.size(),
-                check(orders, receivable, paid, unpaid, claimed, refunding, refunded));
+                check(orders, receivable, paid, unpaid, claimed, refunding, refunded),
+                byMethod(orders));
+    }
+
+    /**
+     * 按收款方式拆一遍：每个渠道「收到多少、退出多少、净多少」。
+     *
+     * <p><b>为什么必须在这里算而不是前端拼</b>：渠道净额与六桶必须同源。两处各算一次，
+     * 迟早出现「总账对得上、分渠道差 60」这种没法解释的局面。
+     *
+     * <p>两条口径容易被问：
+     * <ul>
+     *   <li><b>只算钱真的进过口袋的单</b>（paid / refunding / refunded）。未付款与
+     *       「用户声称已付款」都不算 —— 没到手的钱不能进渠道账。</li>
+     *   <li><b>退款按 refund_method 归集，不按原收款方式</b>。微信收的钱退的现金，
+     *       减少的是现金，不是微信。这正是「退到哪个口袋」必须单独记的原因。</li>
+     * </ul>
+     *
+     * <p>历史单没有 {@code pay_method} / {@code refund_method}，归到「未记录」一行，
+     * <b>不并入任何真实渠道</b>：宁可让这一行难看，也不要让微信的数字虚高。
+     */
+    private List<MethodSummary> byMethod(List<Order> orders) {
+        Map<String, int[]> received = new LinkedHashMap<>();
+        Map<String, int[]> refunded = new LinkedHashMap<>();
+        for (Order order : orders) {
+            String pay = order.getPayStatus() == null ? "" : order.getPayStatus();
+            int amount = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
+            if (PayStatus.PAID.equals(pay) || PayStatus.REFUNDING.equals(pay)
+                    || PayStatus.REFUNDED.equals(pay)) {
+                accumulate(received, blankToEmpty(order.getPayMethod()), amount);
+            }
+            if (PayStatus.REFUNDED.equals(pay)) {
+                int back = refundedAmount(order);
+                if (back > 0) {
+                    accumulate(refunded, blankToEmpty(order.getRefundMethod()), back);
+                }
+            }
+        }
+        List<String> methods = new ArrayList<>(received.keySet());
+        for (String method : refunded.keySet()) {
+            if (!methods.contains(method)) {
+                methods.add(method);
+            }
+        }
+        // 「未记录」永远排最后：它是历史数据的残留，不该夹在微信和支付宝中间
+        methods.remove("");
+        methods.add("");
+
+        List<MethodSummary> rows = new ArrayList<>();
+        for (String method : methods) {
+            int[] in = received.getOrDefault(method, new int[2]);
+            int[] out = refunded.getOrDefault(method, new int[2]);
+            rows.add(new MethodSummary(method,
+                    method.isEmpty() ? "未记录" : PayMethod.label(method),
+                    in[0], in[1], out[0], out[1]));
+        }
+        return rows;
+    }
+
+    private static void accumulate(Map<String, int[]> target, String key, int amount) {
+        int[] cell = target.computeIfAbsent(key, k -> new int[2]);
+        cell[0] += amount;
+        cell[1] += 1;
+    }
+
+    private static String blankToEmpty(String value) {
+        return value == null || value.isBlank() ? "" : value;
+    }
+
+    /**
+     * 供日结快照写明细用。
+     *
+     * <p>不另写查询：快照的汇总与明细必须来自同一份订单集合，
+     * 否则「快照说 20 单、明细只有 19 行」这种账永远查不清。
+     */
+    public List<Order> ordersOfDate(LocalDate serveDate) {
+        return ordersOf(serveDate);
     }
 
     /**
@@ -201,24 +281,50 @@ public class FinanceService {
 
     /** 导出一个文件两个 Sheet：对账汇总、订单明细。 */
     public byte[] export(LocalDate serveDate) {
+        return export(serveDate, null);
+    }
+
+    /**
+     * 导出对账 Excel。
+     *
+     * @param snapshot 该日已结账时传快照：汇总表会**多出一列「结账值」**，
+     *                 与当前值并排。不传（未结账）则该列留空。
+     *                 <p>为什么不给已结账日单独出两份文件：会计要的是「当时报了多少、
+     *                 现在变成多少、差在哪」，两个文件放在一起时，人只会看第一份。
+     */
+    public byte[] export(LocalDate serveDate, FinanceDailySnapshot snapshot) {
         LocalDate date = serveDate == null ? clock.tomorrow() : serveDate;
         FinanceSummary summary = summary(date);
+        boolean closed = snapshot != null && date.equals(snapshot.getServeDate());
 
         List<SummaryExcelRow> summaryRows = List.of(
-                new SummaryExcelRow("应收（全部有效订单）", summary.receivable().amount(), summary.receivable().count()),
-                new SummaryExcelRow("已确认收款", summary.paid().amount(), summary.paid().count()),
-                new SummaryExcelRow("未收款（用户未点付款）", summary.unpaid().amount(), summary.unpaid().count()),
-                new SummaryExcelRow("用户声称已付款（待核对）", summary.claimed().amount(), summary.claimed().count()),
-                new SummaryExcelRow("待退款", summary.refunding().amount(), summary.refunding().count()),
-                new SummaryExcelRow("已退款", summary.refunded().amount(), summary.refunded().count()));
+                new SummaryExcelRow("应收（全部有效订单）", summary.receivable().amount(),
+                        summary.receivable().count(), closed ? snapshot.getReceivableAmount() : null),
+                new SummaryExcelRow("已确认收款", summary.paid().amount(), summary.paid().count(),
+                        closed ? snapshot.getPaidAmount() : null),
+                new SummaryExcelRow("未收款（用户未点付款）", summary.unpaid().amount(),
+                        summary.unpaid().count(), closed ? snapshot.getUnpaidAmount() : null),
+                new SummaryExcelRow("用户声称已付款（待核对）", summary.claimed().amount(),
+                        summary.claimed().count(), closed ? snapshot.getClaimedAmount() : null),
+                new SummaryExcelRow("待退款", summary.refunding().amount(), summary.refunding().count(),
+                        closed ? snapshot.getRefundingAmount() : null),
+                new SummaryExcelRow("已退款", summary.refunded().amount(), summary.refunded().count(),
+                        closed ? snapshot.getRefundedAmount() : null));
         // 勾稽校验跟着表一起走：只看六个数字的表格，等于把「自证账平」这件事留给人工
         summaryRows = new ArrayList<>(summaryRows);
         summaryRows.add(new SummaryExcelRow("净应收（应收 − 已退）",
-                summary.check().netReceivable(), 0));
+                summary.check().netReceivable(), 0,
+                closed ? snapshot.getCheckNetReceivable() : null));
         summaryRows.add(new SummaryExcelRow("净已收（已收 + 待退 + 部分退留款）",
-                summary.check().netReceived(), 0));
+                summary.check().netReceived(), 0,
+                closed ? snapshot.getCheckNetReceived() : null));
         summaryRows.add(new SummaryExcelRow("差额（净应收 − 净已收 − 未收 − 声称，应为 0）",
-                summary.check().difference(), 0));
+                summary.check().difference(), 0,
+                closed ? snapshot.getCheckDifference() : null));
+        if (closed) {
+            summaryRows.add(new SummaryExcelRow("变动额（净已收 当前 − 结账）",
+                    summary.check().netReceived() - snapshot.getCheckNetReceived(), 0, null));
+        }
 
         List<DetailExcelRow> detailRows = new ArrayList<>();
         for (Order order : ordersOf(date)) {
@@ -238,7 +344,7 @@ public class FinanceService {
         try (ExcelWriter writer = EasyExcel.write(out).build()) {
             writer.write(summaryRows, EasyExcel.writerSheet(0, "对账汇总")
                     .head(SummaryExcelRow.class).build());
-            writer.write(detailRows, EasyExcel.writerSheet(1, "订单明细")
+            writer.write(detailRows, EasyExcel.writerSheet(1, closed ? "订单明细（当前）" : "订单明细")
                     .head(DetailExcelRow.class).build());
         }
         return out.toByteArray();
@@ -316,7 +422,30 @@ public class FinanceService {
 
     public record FinanceSummary(LocalDate serveDate, Bucket receivable, Bucket paid, Bucket unpaid,
                                  Bucket claimed, Bucket refunding, Bucket refunded, int orderCount,
-                                 FinanceCheck check) {
+                                 FinanceCheck check,
+                                 /** 按收款方式拆的口袋账（P0-2）；历史单无方式的归「未记录」 */
+                                 List<MethodSummary> byMethod) {
+    }
+
+    /**
+     * 单个收款方式的收付净额。
+     *
+     * @param method           存值，空串表示历史单未记录方式
+     * @param label            显示名，空串时为「未记录」
+     * @param receivedAmount   该渠道收到的钱（分）
+     * @param receivedCount    该渠道收款的单数
+     * @param refundedAmount   从该渠道退出去的钱（分）
+     * @param refundedCount    该渠道退款的笔数
+     * @param netAmount        净额 = 收到 − 退出
+     */
+    public record MethodSummary(String method, String label, int receivedAmount, int receivedCount,
+                                int refundedAmount, int refundedCount, int netAmount) {
+
+        public MethodSummary(String method, String label, int receivedAmount, int receivedCount,
+                             int refundedAmount, int refundedCount) {
+            this(method, label, receivedAmount, receivedCount, refundedAmount, refundedCount,
+                    receivedAmount - refundedAmount);
+        }
     }
 
     /**
@@ -354,6 +483,14 @@ public class FinanceService {
         private String amount;
         @ExcelProperty("订单数")
         private int count;
+        /**
+         * 结账时的金额（元）。只有已结账的供餐日才有值，未结账留空。
+         *
+         * <p>必须和当前值并排在同一张表里：只导出一套数，会计拿到的就可能与
+         * 商家当时报上去的不一致，而对不上的时候没人说得清是哪边变了。
+         */
+        @ExcelProperty("结账值（元，未结账为空）")
+        private String snapshotAmount;
 
         public SummaryExcelRow() {
         }
@@ -362,6 +499,11 @@ public class FinanceService {
             this.name = name;
             this.amount = yuan(amountCent);
             this.count = count;
+        }
+
+        public SummaryExcelRow(String name, int amountCent, int count, Integer snapshotCent) {
+            this(name, amountCent, count);
+            this.snapshotAmount = snapshotCent == null ? "" : yuan(snapshotCent);
         }
 
         public String getName() {
@@ -374,6 +516,10 @@ public class FinanceService {
 
         public int getCount() {
             return count;
+        }
+
+        public String getSnapshotAmount() {
+            return snapshotAmount;
         }
     }
 

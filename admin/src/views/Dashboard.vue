@@ -119,7 +119,8 @@ const todoCards = computed(() => [
     label: '待退款',
     value: data.value.pendingRefund ?? 0,
     desc: '钱已收到但要退，还没退完',
-    to: '/order?payStatus=refunding',
+    // P0-3 起直达退款台账，不再去订单列表按收款状态筛 —— 待办需要能直接动手
+    to: '/refund',
   },
   // 第三件资金事（v3.50 / F-F07）：餐已经给了、钱还没到。
   // 单独一份清单而不是按供餐日筛：要捞的正是往期漏收的单

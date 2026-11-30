@@ -75,7 +75,8 @@ VALUES ('orderMaxItemKinds', '4', '一单最多几种盒饭'),
        ('orderMaxQtyTotal', '20', '一单总份数上限（所有明细之和；代客下单不受限）'),
        ('comboDishMaxQty', '99', '盒饭内单个菜品的份数上限'),
        ('orderBatchLimit', '20', '一次批量接单 / 拒单的订单数上限'),
-       ('inviteMaxExpireHours', '720', '邀请码有效期上限（小时），720 = 30 天')
+       ('inviteMaxExpireHours', '720', '邀请码有效期上限（小时），720 = 30 天'),
+       ('financeCloseAheadDays', '0', '结账最晚可到几天后：0 = 只能结今天及更早（正式营业值），1 = 明天那批也能结（仅测试用），最多 7。注意是往后放开几天，不是往前补几天')
 ON DUPLICATE KEY UPDATE `config_key` = `config_key`;
 
 -- -----------------------------------------------------------------------------

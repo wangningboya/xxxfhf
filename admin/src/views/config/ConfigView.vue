@@ -92,9 +92,22 @@
         <el-input-number v-model="form.inviteMaxExpireHours" :min="1" :max="720" :step="1" />
         <span class="muted">小时。720 = 30 天，生成的邀请码不能超过这个有效期</span>
       </el-form-item>
+
+      <el-divider content-position="left">对账与结账</el-divider>
+      <el-form-item label="结账最晚可到">
+        <el-input-number v-model="form.financeCloseAheadDays" :min="0" :max="7" :step="1" />
+        <span class="muted">天后</span>
+        <div class="muted">
+          <b>0</b>（默认）= 只能结今天及更早 —— <b>正式营业就填 0</b>。<br />
+          <b>1</b> = 明天那批也能结；<b>2</b> = 后天那批也能结；依此类推，最多填 7。<br />
+          <b>方向别搞反</b>：数字越大是<b>往后</b>放开几天，不是往前补几天 —— 昨天、前天本来就能结，不受这个数影响。<br />
+          为什么平时要填 0：明天还没送出去，结下来冻结的不是成交、是计划；一旦结掉，
+          之后每一笔真实变化都会落进差异清单。只在测结账流程时临时调大，测完改回 0。
+        </div>
+      </el-form-item>
       <el-form-item>
         <div class="muted">
-          以上六项<b>即时生效</b>，无需重启。<b>商家代客下单不受任何份数限制</b>，只受当日剩余份数约束。
+          上面<b>份数 / 批量相关的那几项即时生效</b>，无需重启。<b>商家代客下单不受任何份数限制</b>，只受当日剩余份数约束。
         </div>
       </el-form-item>
 
@@ -144,6 +157,8 @@ const form = ref({
   comboDishMaxQty: 99,
   orderBatchLimit: 20,
   inviteMaxExpireHours: 720,
+  // 0 是合法值（只能结今天及更早），缺失时回落同样的 0
+  financeCloseAheadDays: 0,
 });
 const cutoff = ref('21:00');
 const slotsText = ref('');
@@ -175,6 +190,8 @@ function load() {
         comboDishMaxQty: Number(data.comboDishMaxQty || 99),
         orderBatchLimit: Number(data.orderBatchLimit || 20),
         inviteMaxExpireHours: Number(data.inviteMaxExpireHours || 720),
+        // 0 必须原样保留，不能写成 `|| 0` 之外的兜底——这里 0 就是「默认关闭放宽」
+        financeCloseAheadDays: Number(data.financeCloseAheadDays ?? 0),
       };
       cutoff.value = data.cutoffTime || '21:00';
       deliveryFeeYuan.value = Number(data.deliveryFee || 0) / 100;
@@ -267,6 +284,7 @@ function onSave() {
     comboDishMaxQty: String(form.value.comboDishMaxQty ?? 99),
     orderBatchLimit: String(form.value.orderBatchLimit ?? 20),
     inviteMaxExpireHours: String(form.value.inviteMaxExpireHours ?? 720),
+    financeCloseAheadDays: String(form.value.financeCloseAheadDays ?? 0),
     groupOpenIds: JSON.stringify(groups),
     subscribeTemplates: templates,
   };

@@ -156,12 +156,17 @@ public class OrderAdminController {
                 UserContext.userId(), request.orderIds()));
     }
 
-    /** 拒单：原因必填、释放份数、已收钱转待退款。 */
+    /**
+     * 拒单：原因必填、释放份数；「用户声称已付款」的单必须回答一次「钱收到没有」。
+     *
+     * <p>两条路的账上结果完全相反：选了收款方式 = 钱确实到了 → 转「待退款」并记下渠道；
+     * 选 {@code none} = 用户报了但没付 → 销掉申报、按未收款结案，待退款里不会多出一笔。
+     */
     @PostMapping("/reject")
     @RequirePerm(Perms.ORDER_ACCEPT)
     public ApiResponse<OrderService.OrderView> reject(@Valid @RequestBody RejectRequest request) {
         return ApiResponse.ok(orderAdminService.reject(
-                UserContext.userId(), request.orderId(), request.reason()));
+                UserContext.userId(), request.orderId(), request.reason(), request.receiveMethod()));
     }
 
     /**
@@ -175,7 +180,8 @@ public class OrderAdminController {
     public ApiResponse<OrderAdminService.RejectResult> rejectBatch(
             @Valid @RequestBody RejectBatchRequest request) {
         return ApiResponse.ok(orderAdminService.rejectBatch(
-                UserContext.userId(), request.orderIds(), request.reason()));
+                UserContext.userId(), request.orderIds(), request.reason(),
+                request.receiveMethod()));
     }
 
     /** 推进状态：accepted → ready → completed。自取与配送共用 ready，只是文案不同。 */
@@ -209,6 +215,21 @@ public class OrderAdminController {
     }
 
     /**
+     * 撤销待退款（v3.70）：核实后其实没收到这笔钱，待退款 → 未收款。
+     *
+     * <p>拒单时把「钱收到没有」选错（点了微信，其实没到），这单就进了待退款台账。
+     * 没有这个出口，只能标「已退款」（钱根本没退过，账上造假），或者让虚账一直挂着。
+     * 原因必填，原样进用户站内消息 —— 用户那边看着「待退款」，需要知道为什么变回未收款。
+     */
+    @PostMapping("/refunding/cancel")
+    @RequirePerm(Perms.ORDER_PAYMENT)
+    public ApiResponse<OrderService.OrderView> cancelRefunding(
+            @Valid @RequestBody RefundingCancelRequest request) {
+        return ApiResponse.ok(orderAdminService.cancelRefunding(
+                UserContext.userId(), request.orderId(), request.reason()));
+    }
+
+    /**
      * 标记退款完成（待退款 → 已退款），记录操作人与时间。
      *
      * <p>v1.53 起必须带 {@code refundAmount}（前端弹窗默认填全额，商家可改成实际退的）。
@@ -218,7 +239,66 @@ public class OrderAdminController {
     @RequirePerm(Perms.ORDER_PAYMENT)
     public ApiResponse<OrderService.OrderView> refund(@Valid @RequestBody RefundRequest request) {
         return ApiResponse.ok(orderAdminService.refund(UserContext.userId(), request.orderId(),
-                request.refundAmount(), request.refundRemark()));
+                request.refundAmount(), request.refundMethod(), request.refundReason(),
+                request.refundRemark()));
+    }
+
+    /**
+     * 退款台账（P0-3）：待退 / 已退两个页签。
+     *
+     * <p>单独一个接口而不是给订单列表加筛选：它的排序是「挂得最久在前」，
+     * 与订单列表的「待接单优先」正好相反，混在一起迟早被改回去。
+     *
+     * <p>权限同催收清单：这份清单里每一行都要能直接点「标记已退款」。
+     */
+    @GetMapping("/refunds")
+    @RequirePerm({Perms.ORDER_PAYMENT, Perms.ORDER_VIEW})
+    public ApiResponse<PageResult<OrderAdminService.RefundRow>> refunds(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize,
+            @RequestParam(defaultValue = "refunding") String tab,
+            @RequestParam(required = false) String keyword) {
+        return ApiResponse.ok(PageResult.of(
+                orderAdminService.refundPage(page, pageSize, tab, keyword)));
+    }
+
+    /** 导出台账（xlsx）。与催收导出一致，用 prep.export —— 带顾客与电话的表同属「能拿走明细」一类 */
+    @GetMapping("/refunds/export")
+    @RequirePerm(Perms.PREP_EXPORT)
+    public org.springframework.http.ResponseEntity<byte[]> exportRefunds(
+            @RequestParam(defaultValue = "refunding") String tab) {
+        byte[] body = orderAdminService.exportRefunds(tab);
+        String name = "refunded".equals(tab) ? "已退款" : "待退款";
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        org.springframework.http.ContentDisposition.attachment()
+                                .filename(name + "_" + java.time.LocalDate.now() + ".xlsx",
+                                        java.nio.charset.StandardCharsets.UTF_8)
+                                .build().toString())
+                .contentType(XLSX)
+                .body(body);
+    }
+
+    /**
+     * 更正已退款记录（P0-3）：金额 / 方式 / 原因填错时用。
+     *
+     * <p>不改变收款状态（仍是 refunded），只改字段 —— 状态机回到 refunding 等于
+     * 给重复退款开口子。必须填更正原因，旧值进审计。
+     */
+    @PostMapping("/refund/correct")
+    @RequirePerm(Perms.ORDER_PAYMENT)
+    public ApiResponse<OrderService.OrderView> correctRefund(
+            @Valid @RequestBody RefundCorrectRequest request) {
+        return ApiResponse.ok(orderAdminService.correctRefund(UserContext.userId(),
+                request.orderId(), request.refundAmount(), request.refundMethod(),
+                request.refundReason(), request.refundRemark(), request.correctReason()));
+    }
+
+    /** 退款原因选项：服务端是中文名的唯一来源，前端不维护映射表 */
+    @GetMapping("/refund/reasons")
+    @RequirePerm({Perms.ORDER_PAYMENT, Perms.ORDER_VIEW})
+    public ApiResponse<List<com.xxxfhf.meal.order.domain.RefundReason.Option>> refundReasons() {
+        return ApiResponse.ok(com.xxxfhf.meal.order.domain.RefundReason.all());
     }
 
     /** 审批用户的取消申请。 */
@@ -270,25 +350,52 @@ public class OrderAdminController {
             Boolean force) {
     }
 
+    /**
+     * @param receiveMethod 收款核实，仅当该单是「用户声称已付款」时必填：
+     *                      {@code none} = 没收到这笔钱，其余为字典 {@code pay_method} 的存值。
+     *                      不在这里用 {@code @NotBlank} 卡 —— 未收款 / 已确认收款的单
+     *                      根本不需要这个值，全局必填会把它们一起挡掉
+     */
     public record RejectRequest(
             @NotNull(message = "缺少订单 ID") Long orderId,
-            @NotBlank(message = "拒单必须填写原因") String reason) {
+            @NotBlank(message = "拒单必须填写原因") String reason,
+            String receiveMethod) {
     }
 
-    /** @param reason 整批共用的一条原因，必填 */
+    /**
+     * @param reason        整批共用的一条原因，必填
+     * @param receiveMethod 收款核实，批里只要有「用户声称已付款」的单就必填，整批共用
+     */
     public record RejectBatchRequest(
             @NotEmpty(message = "请选择要拒单的订单") List<Long> orderIds,
-            @NotBlank(message = "拒单必须填写原因") String reason) {
+            @NotBlank(message = "拒单必须填写原因") String reason,
+            String receiveMethod) {
     }
 
     /**
      * @param refundAmount 实际退款金额（分）。为空按订单合计；须 &gt;0 且 ≤ 合计
+     * @param refundMethod 退款方式：字典 pay_method 的 item_value；**必填**，渠道净额靠它
+     * @param refundReason 退款原因：cancel/undelivered/quality/duplicate/other；**必填**
      * @param refundRemark 退款备注（选填，≤200）
      */
     public record RefundRequest(
             @NotNull(message = "缺少订单 ID") Long orderId,
             Integer refundAmount,
+            String refundMethod,
+            String refundReason,
             String refundRemark) {
+    }
+
+    /**
+     * @param correctReason 更正原因，必填 —— 这是唯一能无声改掉历史金额的入口
+     */
+    public record RefundCorrectRequest(
+            @NotNull(message = "缺少订单 ID") Long orderId,
+            Integer refundAmount,
+            String refundMethod,
+            String refundReason,
+            String refundRemark,
+            @NotBlank(message = "请填写更正原因") String correctReason) {
     }
 
     public record AdvanceRequest(
@@ -317,6 +424,12 @@ public class OrderAdminController {
     }
 
     public record IdRequest(@NotNull(message = "缺少订单 ID") Long orderId) {
+    }
+
+    /** 撤销待退款：原因必填，用户端会直接看到 */
+    public record RefundingCancelRequest(
+            @NotNull(message = "缺少订单 ID") Long orderId,
+            @NotBlank(message = "撤销待退款必须填写原因") String reason) {
     }
 
     public record CancelHandleRequest(

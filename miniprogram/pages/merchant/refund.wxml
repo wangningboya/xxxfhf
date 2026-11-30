@@ -1,0 +1,80 @@
+<view class="page">
+  <view class="tabs">
+    <view class="tab {{tab === 'refunding' ? 'tab-on' : ''}}" data-tab="refunding" bindtap="onSwitchTab">
+      待退款
+    </view>
+    <view class="tab {{tab === 'refunded' ? 'tab-on' : ''}}" data-tab="refunded" bindtap="onSwitchTab">
+      已退款
+    </view>
+  </view>
+
+  <view class="tip" wx:if="{{tab === 'refunding'}}">
+    钱已经收了、单子已经没了，但还没退给顾客。挂得最久的排最前，退完点「标记已退」。
+  </view>
+  <view class="tip" wx:else>
+    已退的记录不能在这里改。金额填错了请到网页后台更正，那边会要求填原因并留档。
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !list.length}}">
+    <view class="empty-title">{{tab === 'refunding' ? '没有待退的钱' : '还没有退款记录'}}</view>
+    <view class="empty-desc">
+      {{tab === 'refunding' ? '该退的都退完了' : '退过款之后会出现在这里'}}
+    </view>
+  </view>
+
+  <view class="item" wx:for="{{list}}" wx:key="orderId" data-id="{{item.orderId}}" bindtap="onOpen">
+    <view class="item-head">
+      <text class="no">{{item.orderNo}}</text>
+      <text class="late {{item.pendingClass}}" wx:if="{{tab === 'refunding'}}">{{item.pendingText}}</text>
+      <text class="no" wx:else>{{item.refundedText}}</text>
+    </view>
+
+    <view class="item-line">
+      <text class="who">{{item.contactName || '顾客'}}</text>
+      <text class="amount">¥{{item.totalText}}</text>
+    </view>
+
+    <view class="item-line muted">
+      <text>供餐日 {{item.serveDate}}</text>
+      <text>{{item.payStatusLabel}}</text>
+    </view>
+
+    <view class="item-line muted" wx:if="{{tab === 'refunded'}}">
+      <text>实退 ¥{{item.refundText}} · {{item.refundMethodLabel || '方式未记录'}}</text>
+      <text>{{item.refundReasonLabel}}</text>
+    </view>
+
+    <!-- 少退了钱又没写原因：月底对账最容易被追问的一行 -->
+    <view class="item-diff {{item.diffClass}}" wx:if="{{item.diffText}}">
+      少退 ¥{{item.diffText}}<text wx:if="{{item.diffUnexplained}}">，且没写备注</text>
+    </view>
+
+    <view class="item-remark" wx:if="{{item.refundRemark}}">备注：{{item.refundRemark}}</view>
+
+    <view class="item-actions">
+      <button class="btn-ghost" size="mini" data-id="{{item.orderId}}" catchtap="onOpen">查看订单</button>
+      <button
+        class="btn-main"
+        size="mini"
+        wx:if="{{tab === 'refunding'}}"
+        data-id="{{item.orderId}}"
+        catchtap="onRefund"
+      >
+        标记已退
+      </button>
+      <!-- 撤销待退款：拒单时「钱收到没有」点错了，这单会一直挂在台账里（v3.70） -->
+      <button
+        class="btn-ghost"
+        size="mini"
+        wx:if="{{tab === 'refunding'}}"
+        data-id="{{item.orderId}}"
+        catchtap="onVoidRefunding"
+      >
+        其实没收到
+      </button>
+    </view>
+  </view>
+
+  <view class="loading" wx:if="{{loading}}">加载中…</view>
+  <view class="loading" wx:elif="{{!hasMore && list.length}}">没有更多了</view>
+</view>

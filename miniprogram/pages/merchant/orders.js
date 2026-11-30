@@ -2,6 +2,7 @@ const app = getApp();
 const { request } = require('../../utils/request');
 const { yuan, dateStr, addDays } = require('../../utils/format');
 const dict = require('../../utils/dict');
+const payMethod = require('../../utils/pay-method');
 
 /** 单批打印上限（张）。30 张按单张 1.5~2.5 秒已是商家愿意站着等的上限 */
 const MAX_BATCH_PRINT = 30;
@@ -346,6 +347,9 @@ Page({
    *
    * 用 wx.showModal 的 editable 输入而不是跳新页面：拒单是个「点了就要马上给结果」的动作，
    * 多跳一页反而慢。原因必填 —— 顾客会在订单详情里看到这句话。
+   *
+   * v3.69 起：批里只要有「用户声称已付款」的单，就要先选一次收款核实（整批共用）。
+   * 这个答案决定那些单进不进待退款，不能让系统替商家默认「已收到」。
    */
   onBatchReject() {
     const orderIds = Object.keys(this.data.selected);
@@ -356,30 +360,50 @@ Page({
     if (this.data.rejecting) {
       return;
     }
-    wx.showModal({
-      title: '批量拒单（' + orderIds.length + ' 单）',
-      editable: true,
-      placeholderText: '拒单原因必填，顾客会看到',
-      success: (res) => {
-        if (!res.confirm) {
-          return;
+    const claimedCount = (this.data.list || [])
+      .filter((row) => this.data.selected[row.orderId] && row.payStatus === 'claimed').length;
+    const askReason = (receiveMethod) => {
+      wx.showModal({
+        title: '批量拒单（' + orderIds.length + ' 单）',
+        editable: true,
+        placeholderText: '拒单原因必填，顾客会看到',
+        success: (res) => {
+          if (!res.confirm) {
+            return;
+          }
+          const reason = (res.content || '').trim();
+          if (!reason) {
+            wx.showToast({ title: '请填写拒单原因', icon: 'none' });
+            return;
+          }
+          this.submitBatchReject(orderIds, reason, receiveMethod);
+        },
+      });
+    };
+    if (!claimedCount) {
+      askReason('');
+      return;
+    }
+    payMethod
+      .pickForReject('其中 ' + claimedCount + ' 单用户申报了已付款，请确认钱收到没有')
+      .then(askReason)
+      .catch((err) => {
+        if (!err || !err.cancelled) {
+          app.toastError(err);
         }
-        const reason = (res.content || '').trim();
-        if (!reason) {
-          wx.showToast({ title: '请填写拒单原因', icon: 'none' });
-          return;
-        }
-        this.submitBatchReject(orderIds, reason);
-      },
-    });
+      });
   },
 
-  submitBatchReject(orderIds, reason) {
+  submitBatchReject(orderIds, reason, receiveMethod) {
     this.setData({ rejecting: true });
+    const data = { orderIds, reason };
+    if (receiveMethod) {
+      data.receiveMethod = receiveMethod;
+    }
     request({
       url: '/admin/order/reject-batch',
       method: 'POST',
-      data: { orderIds, reason },
+      data,
     })
       .then((result) => {
         const skipped = result.skipped || [];

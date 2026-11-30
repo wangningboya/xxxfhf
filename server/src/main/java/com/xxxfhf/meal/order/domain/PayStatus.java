@@ -18,6 +18,16 @@ public final class PayStatus {
     public static final String REFUNDING = "refunding";
     public static final String REFUNDED = "refunded";
 
+    /**
+     * 拒单弹窗里的特殊值：商家确认「这笔钱没收到」。
+     *
+     * <p>它不是收款状态（状态只有上面五个），只出现在拒单接口的入参里。
+     * 拒单时商家必须回答一次「钱收到没有」：选了具体付款方式就转待退款，
+     * 选它就把用户的申报销掉、按未收款结案 —— 这样「用户说付了但没付」的单
+     * 不会凭空在待退款里多出一笔要退的钱。
+     */
+    public static final String NO_RECEIPT = "none";
+
     /** 钱实际已到商家手里（含待退）的状态。超时释放不得动这些单。 */
     public static boolean isMoneyIn(String status) {
         return PAID.equals(status) || REFUNDING.equals(status) || REFUNDED.equals(status);

@@ -85,6 +85,13 @@ const routes = [
         meta: { title: '催收清单', perms: ['order.payment', 'order.view'] },
       },
       {
+        // 退款台账（P0-3）：与催收清单同形、方向相反 —— 那边是钱该进来没进来，这边是该出去没出去。
+        // 排序是「挂得最久在前」，与订单列表相反，所以单独一页而不是给订单列表加筛选
+        path: 'refund',
+        component: () => import('../views/order/RefundList.vue'),
+        meta: { title: '退款台账', perms: ['order.payment', 'order.view'] },
+      },
+      {
         path: 'role',
         component: () => import('../views/role/RoleList.vue'),
         meta: { title: '角色权限', perm: 'role.manage' },

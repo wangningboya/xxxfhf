@@ -240,7 +240,8 @@ public class ConfigService {
             Map.entry(ConfigKey.ORDER_MAX_QTY_TOTAL, "一单总份数上限"),
             Map.entry(ConfigKey.COMBO_DISH_MAX_QTY, "盒饭内单个菜品份数"),
             Map.entry(ConfigKey.ORDER_BATCH_LIMIT, "批量接单/拒单上限"),
-            Map.entry(ConfigKey.INVITE_MAX_EXPIRE_HOURS, "邀请码有效期上限")
+            Map.entry(ConfigKey.INVITE_MAX_EXPIRE_HOURS, "邀请码有效期上限"),
+            Map.entry(ConfigKey.FINANCE_CLOSE_AHEAD_DAYS, "结账最晚可到的天数（天）")
     );
 
     /** 已知配置项的完整清单，与建表初始数据保持一致。 */
@@ -263,6 +264,7 @@ public class ConfigService {
             ConfigKey.ORDER_MAX_QTY_TOTAL,
             ConfigKey.COMBO_DISH_MAX_QTY,
             ConfigKey.ORDER_BATCH_LIMIT,
-            ConfigKey.INVITE_MAX_EXPIRE_HOURS
+            ConfigKey.INVITE_MAX_EXPIRE_HOURS,
+            ConfigKey.FINANCE_CLOSE_AHEAD_DAYS
     );
 }

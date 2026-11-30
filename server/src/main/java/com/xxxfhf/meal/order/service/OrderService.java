@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.xxxfhf.meal.address.domain.Address;
 import com.xxxfhf.meal.address.service.AddressService;
 import com.xxxfhf.meal.audit.AuditHelper;
+import com.xxxfhf.meal.audit.service.AuditService;
 import com.xxxfhf.meal.auth.AccessGuard;
 import com.xxxfhf.meal.common.BizException;
 import com.xxxfhf.meal.common.ContentSecurityService;
@@ -14,6 +15,7 @@ import com.xxxfhf.meal.config.ConfigKey;
 import com.xxxfhf.meal.config.ConfigService;
 import com.xxxfhf.meal.dict.domain.DictCodes;
 import com.xxxfhf.meal.dict.service.DictService;
+import com.xxxfhf.meal.finance.service.FinanceSnapshotService;
 import com.xxxfhf.meal.goods.domain.ComboDish;
 import com.xxxfhf.meal.goods.domain.SpecOption;
 import com.xxxfhf.meal.menu.ServeDateClock;
@@ -33,6 +35,7 @@ import com.xxxfhf.meal.order.domain.OrderStatus;
 import com.xxxfhf.meal.order.domain.OrderTransition;
 import com.xxxfhf.meal.order.domain.PayMethod;
 import com.xxxfhf.meal.order.domain.PayStatus;
+import com.xxxfhf.meal.order.domain.RefundReason;
 import com.xxxfhf.meal.order.domain.RegionSnapshot;
 import com.xxxfhf.meal.order.mapper.OrderMapper;
 import com.xxxfhf.meal.print.service.QrCodeService;
@@ -84,13 +87,29 @@ public class OrderService {
     private final ContentSecurityService contentSecurity;
     /** 标签上的小程序码，建单后台生成（见 QrCodeService） */
     private final QrCodeService qrCodeService;
+    /**
+     * 日结快照的差异留痕（P0-1）。
+     *
+     * <p>挂在状态真正被改的地方，而不是各个调用方 —— 用户取消、系统过期关单都不经过
+     * admin 服务，只在上层挂钩必然漏。漏的那一条正好是「已结账日账变形却查不出来」。
+     */
+    private final FinanceSnapshotService snapshotService;
+    /**
+     * 操作人姓名解析（v3.71）。
+     *
+     * <p>只为一件事：订单详情要显示「谁退的这笔钱」。姓名口径（昵称优先、其次账号、
+     * 再退 id）已经在 {@link AuditService} 里定死一份，这里不另写一套 ——
+     * 两套口径迟早会分叉，同一笔退款在审计页和订单详情里显示成两个人。
+     */
+    private final AuditService auditService;
 
     public OrderService(OrderMapper orderMapper, DailyMenuMapper menuMapper,
                         AddressService addressService, UserMapper userMapper, ServeDateClock clock,
                         ConfigService configService, OrderNumberService numberService,
                         AccessGuard accessGuard, NotifyService notifyService,
                         DictService dictService, OrderStatusLogService statusLogService,
-                        ContentSecurityService contentSecurity, QrCodeService qrCodeService) {
+                        ContentSecurityService contentSecurity, QrCodeService qrCodeService,
+                        FinanceSnapshotService snapshotService, AuditService auditService) {
         this.orderMapper = orderMapper;
         this.menuMapper = menuMapper;
         this.addressService = addressService;
@@ -104,6 +123,8 @@ public class OrderService {
         this.statusLogService = statusLogService;
         this.contentSecurity = contentSecurity;
         this.qrCodeService = qrCodeService;
+        this.snapshotService = snapshotService;
+        this.auditService = auditService;
     }
 
     /* ==================== 下单 ==================== */
@@ -621,6 +642,10 @@ public class OrderService {
             statusLogService.record(orderId, OrderTransition.CANCEL_BY_USER.logAction(),
                     order.getStatus(), OrderTransition.CANCEL_BY_USER.target(),
                     trimmedReason, now);
+            // 已结账的供餐日取消一单，应收当场变少 —— 这一条不挂钩，账会无声变形（P0-1）
+            snapshotService.recordOrderStatusChange(order, order.getStatus(),
+                    OrderTransition.CANCEL_BY_USER.target(),
+                    trimmedReason == null ? "用户自行取消（未填原因）" : trimmedReason, userId);
             releaseStock(order);
             moveToRefundingIfPaid(orderId);
             log.info("用户取消订单 orderNo={}（原状态 {}，截单{}）", order.getOrderNo(),
@@ -693,6 +718,9 @@ public class OrderService {
         }
         statusLogService.record(orderId, OrderLogActions.ORDER_EXPIRE,
                 OrderStatus.PENDING_ACCEPT, OrderStatus.CANCELLED, "供餐日已过且未接单", now);
+        // 系统关单同样是「应收变少」：不挂这一条，商家只会看到数变了却找不到是哪一单
+        snapshotService.recordOrderStatusChange(order, OrderStatus.PENDING_ACCEPT,
+                OrderStatus.CANCELLED, "供餐日已过且未接单（系统关单）", 0L);
         releaseStock(order);
         moveToRefundingIfPaid(orderId);
         log.info("过期未接单关闭 orderNo={} serveDate={}", order.getOrderNo(), order.getServeDate());
@@ -702,21 +730,29 @@ public class OrderService {
     }
 
     /**
-     * 已收到钱的单被取消 / 拒单，强制转「待退款」。
+     * 已确认收款的单被取消 / 拒单 → 转「待退款」。
      *
-     * claimed 也算：用户说付了但商家没核对，这时既不能认定已收也不能当没收到。
-     * 统一挂「待退款」让商家去核对，比两边都不动更容易收口。
+     * <p><b>只认 paid（v3.69）</b>：{@code claimed} 是「用户说付了、商家还没核对」，
+     * 它不是「已收的钱」。以前把它一起挂进待退款，等于凭空多出一笔要退的账 ——
+     * 对账页「已收」和「待退款」同时虚增，差额再挂一条 −X，商家月底只能对着一笔
+     * 从没到手的钱解释。核实「到底收没收到」是人的判断，系统不替他假定：
+     * 拒单时有 {@link #moveToRefunding}（选付款方式）与 {@link #voidClaim}（选未付款）
+     * 两条显式路径；用户取消 / 系统关单这些没人可问的路径，claimed 保持原样，
+     * 等商家在订单详情上「确认收款」或「回退为未收款」。
      */
     void moveToRefundingIfPaid(Long orderId) {
         Order order = require(orderId);
         String pay = order.getPayStatus();
-        if (!PayStatus.CLAIMED.equals(pay) && !PayStatus.PAID.equals(pay)) {
+        if (!PayStatus.PAID.equals(pay)) {
             return;
         }
         int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                 .set(Order::getPayStatus, PayStatus.REFUNDING)
+                // 记下「什么时候开始欠这笔钱」：退款台账按它算挂了多少天。
+                // 用 updated_at 不行 —— 任何无关改动都会刷新它，等于把「拖了 5 天」显示成「今天刚欠」
+                .set(Order::getRefundingAt, LocalDateTime.now())
                 .eq(Order::getId, orderId)
-                .in(Order::getPayStatus, List.of(PayStatus.CLAIMED, PayStatus.PAID)));
+                .eq(Order::getPayStatus, PayStatus.PAID));
         if (affected == 0) {
             // 并发下另一条路径已经改过收款状态，这里没真正发生流转就不该留记录
             return;
@@ -726,6 +762,64 @@ public class OrderService {
         statusLogService.record(orderId, OrderLogActions.PAY_REFUNDING,
                 pay, PayStatus.REFUNDING, null, LocalDateTime.now());
         log.info("订单转入待退款 orderNo={} 原收款状态={}", order.getOrderNo(), pay);
+    }
+
+    /**
+     * 商家确认「这笔钱收到了」：写收款方式 + 转「待退款」。
+     *
+     * <p>拒单时用：{@code claimed} 的单必须回答一次钱收到没有，选了具体方式就走这里。
+     * 写 {@code pay_method} 是为了渠道对账 —— 退款时能看出这笔钱原本从哪个口袋进的。
+     *
+     * <p>不写 {@code paid_at}：{@code claimed} 单的到账时间本来就不知道，填 {@code now}
+     * 等于把「拒单这一刻」伪装成「顾客付款那一刻」，账单导出会骗人。
+     *
+     * @param payMethod 字典 {@code pay_method} 的存值，调用方已校验
+     */
+    void moveToRefunding(Long orderId, String payMethod) {
+        Order order = require(orderId);
+        String pay = order.getPayStatus();
+        LocalDateTime now = LocalDateTime.now();
+        int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
+                .set(Order::getPayStatus, PayStatus.REFUNDING)
+                .set(Order::getRefundingAt, now)
+                .set(Order::getPayMethod, payMethod)
+                .eq(Order::getId, orderId)
+                .in(Order::getPayStatus, List.of(PayStatus.CLAIMED, PayStatus.PAID)));
+        if (affected == 0) {
+            return;
+        }
+        statusLogService.record(orderId, OrderLogActions.PAY_REFUNDING,
+                pay, PayStatus.REFUNDING, null, payMethod, now);
+        log.info("订单转入待退款 orderNo={} 原收款状态={} 收款方式={}",
+                order.getOrderNo(), pay, payMethod);
+    }
+
+    /**
+     * 核实「这笔钱没收到」：把用户申报的已付款销掉，回到未收款。
+     *
+     * <p>与 {@link #moveToRefunding} 是一对：拒单时必须二选一，选了「未付款」走这里。
+     *
+     * <p>记 {@code pay.void} 而不是 {@code pay.revert}：revert 是「之前确认收过、
+     * 现在改回来」（账上动过），这条是「从来没收到，把用户的申报销掉」（账上没动过）。
+     * 合成一个码之后，想知道「有多少单是用户报了付款但其实没付」，就只能靠猜。
+     *
+     * @param reason 核实依据（如「拒单时核对微信账单，无此笔」），可空
+     */
+    void voidClaim(Long orderId, String reason) {
+        Order order = require(orderId);
+        if (!PayStatus.CLAIMED.equals(order.getPayStatus())) {
+            return;
+        }
+        int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
+                .set(Order::getPayStatus, PayStatus.UNPAID)
+                .eq(Order::getId, orderId)
+                .eq(Order::getPayStatus, PayStatus.CLAIMED));
+        if (affected == 0) {
+            return;
+        }
+        statusLogService.record(orderId, OrderLogActions.PAY_VOID,
+                PayStatus.CLAIMED, PayStatus.UNPAID, reason, LocalDateTime.now());
+        log.info("核实未收到钱，销掉用户申报 orderNo={} 原因={}", order.getOrderNo(), reason);
     }
 
     /**
@@ -949,7 +1043,37 @@ public class OrderService {
                 order.getServeDate() != null && clock.isCutoff(order.getServeDate()),
                 // 实际退款额与备注（v1.53 / F-F06）：为空表示还没退或 v3.49 之前的历史单，
                 // 前端在「已退款」行上展示，其它状态不渲染
-                order.getRefundAmount(), order.getRefundRemark());
+                order.getRefundAmount(), order.getRefundRemark(),
+                // v3.71：退款留痕四件套。之前订单详情只有金额和备注，商家事后核对渠道净额
+                // 还得跳去退款台账翻 —— 同一笔退款，两条路径两种信息量，等于详情页在撒谎
+                order.getRefundMethod(), refundMethodLabelOf(order.getRefundMethod()),
+                order.getRefundReason(), refundReasonLabelOf(order.getRefundReason()),
+                order.getRefundedAt(), order.getRefundOperator(),
+                refundOperatorNameOf(order.getRefundOperator()));
+    }
+
+    /** 退款方式中文名；未退款（null）返回 null，让前端根本不渲染这一项而不是显示空值 */
+    private String refundMethodLabelOf(String method) {
+        if (method == null || method.isBlank()) {
+            return null;
+        }
+        // 同上：字典优先（商家改了显示名要跟着变），字典项被删落回内置标签
+        return dictService.label(DictCodes.PAY_METHOD, method, PayMethod.label(method));
+    }
+
+    /** 退款原因中文名；历史单为空返回 null，页面显示「未记录」而不按取消猜 */
+    private String refundReasonLabelOf(String reason) {
+        return reason == null || reason.isBlank() ? null : RefundReason.label(reason);
+    }
+
+    /**
+     * 退款操作人姓名。
+     *
+     * <p>系统兜底退的单 {@code refund_operator = 0}，走同一口径会得到「系统」，
+     * 这正是想要的结果；未退款时返回 null，前端不渲染。
+     */
+    private String refundOperatorNameOf(Long operatorId) {
+        return operatorId == null ? null : auditService.operatorName(operatorId);
     }
 
     /* ==================== 入参 / 出参 ==================== */
@@ -998,7 +1122,18 @@ public class OrderService {
                             /** 该供餐日是否已过截单：决定用户端按钮是「取消」还是「申请取消」 */
                             boolean cutoff,
                             /** 实际退款额（分）与退款备注：只在「已退款」时有值 */
-                            Integer refundAmount, String refundRemark) {
+                            Integer refundAmount, String refundRemark,
+                            /**
+                             * v3.71 退款留痕：方式 / 原因 / 时间 / 操作人（含姓名）。
+                             *
+                             * <p>未退款时七个字段全为 null，前端据此整块不渲染 ——
+                             * 不要在页面里拿「已退款」状态去补默认值，那会把「没退过」
+                             * 显示成「退了但没记方式」。
+                             */
+                            String refundMethod, String refundMethodLabel,
+                            String refundReason, String refundReasonLabel,
+                            LocalDateTime refundedAt, Long refundOperator,
+                            String refundOperatorName) {
     }
 
     /** 供备菜统计等场景复用的明细行（避免各处再解一次 JSON）。 */

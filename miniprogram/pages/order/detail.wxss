@@ -144,6 +144,21 @@ page {
   color: #e8442e;
 }
 
+/* 金额要显眼，但 .sum-row text:last-child 的优先级比 .sum-amount 高，会把颜色盖回黑色。
+   这里用更具体的选择器把它掰回来 —— 退款卡片要靠这个数字让用户一眼看到。 */
+.card .sum-row text.sum-amount {
+  color: #e8442e;
+  font-weight: 600;
+}
+
+/* 退款卡片底部的一行说明：处理中 / 部分退款，都是补充信息，不能抢金额的注意力 */
+.refund-tip {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #9a9a9a;
+  line-height: 1.5;
+}
+
 .qr {
   width: 380rpx;
   height: 380rpx;

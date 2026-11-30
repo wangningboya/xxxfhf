@@ -19,6 +19,8 @@ Page({
     /** 自取点与商家电话（全局配置，留空不渲染） */
     shopAddress: '',
     shopPhone: '',
+    /** 退款信息：待退款/已退款时才有，其它状态为 null（整块不渲染） */
+    refundInfo: null,
   },
 
   onLoad(options) {
@@ -51,6 +53,20 @@ Page({
           dishesText: (item.dishes || []).map((d) => d.name + '×' + d.qty).join('、'),
           specText: (item.specs || []).map((s) => s.groupName + '：' + s.optionName).join('　'),
         }));
+
+        // 退款信息（v3.71）。顶部状态卡片只写「收款：已退款」，用户想知道的三件事
+        // ——退了多少钱、什么时候退的、退到哪——它一个都没答，等于还得再问一遍商家。
+        //
+        // 只用金额 / 方式 / 原因 / 时间四项：服务端同时返回的 refundRemark 与
+        // refundOperatorName 是商家的内部记账口径（退到哪个账户、谁经手），
+        // 顾客端一律不渲染。
+        //
+        // refundAmount 为空的是 v3.49 之前的历史单，按订单合计对待 —— 与商家端同一口径，
+        // 两边算法不一致会让同一笔退款在顾客和商家那里显示成两个数。
+        const isRefunded = order.payStatus === 'refunded';
+        const isRefunding = order.payStatus === 'refunding';
+        const refundAmount = order.refundAmount == null ? order.totalAmount : order.refundAmount;
+
         this.setData({
           order,
           lines,
@@ -64,6 +80,20 @@ Page({
             order.deliveryType,
             order.deliveryType === 'delivery' ? '配送' : '自取'
           ),
+          refundInfo:
+            isRefunded || isRefunding
+              ? {
+                  done: isRefunded,
+                  amountText: yuan(refundAmount),
+                  // 少退才需要摆出订单合计：相等时多一行「订单合计」只是重复
+                  partial: isRefunded && refundAmount < order.totalAmount,
+                  totalText: yuan(order.totalAmount),
+                  // 历史单没记方式/原因，显示「未记录」而不是按取消猜 —— 假数据比空值更坏
+                  methodText: order.refundMethodLabel || '未记录',
+                  reasonText: order.refundReasonLabel || '未记录',
+                  timeText: isRefunded ? timeLabel(order.refundedAt) : '',
+                }
+              : null,
         });
         this.loadTimeline();
       })

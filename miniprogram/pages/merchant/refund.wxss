@@ -1,0 +1,158 @@
+@import "./merchant.wxss";
+
+.page {
+  padding: 24rpx;
+}
+
+.tabs {
+  display: flex;
+  background: #ffffff;
+  border-radius: 14rpx;
+  padding: 6rpx;
+  margin-bottom: 20rpx;
+}
+
+.tab {
+  flex: 1;
+  text-align: center;
+  font-size: 28rpx;
+  color: #666666;
+  padding: 16rpx 0;
+  border-radius: 10rpx;
+}
+
+/* 选中态只改底色与字色：加下划线在小屏上容易被误认为可左右滑 */
+.tab-on {
+  background: #fff1dc;
+  color: #b96b00;
+  font-weight: 600;
+}
+
+.tip {
+  background: #fff7e6;
+  color: #a86b00;
+  font-size: 24rpx;
+  line-height: 1.6;
+  padding: 18rpx 24rpx;
+  border-radius: 14rpx;
+  margin-bottom: 20rpx;
+}
+
+.item {
+  background: #ffffff;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  margin-bottom: 18rpx;
+}
+
+.item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.no {
+  font-size: 26rpx;
+  color: #666666;
+}
+
+.late {
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+/* 挂得越久越显眼：当天灰、1 天以上黄、超过阈值红（阈值由服务端判定） */
+.late-ok {
+  color: #999999;
+}
+
+.late-warn {
+  color: #e6a23c;
+}
+
+.late-red {
+  color: #e54d42;
+}
+
+.item-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12rpx;
+  font-size: 28rpx;
+  color: #1a1a1a;
+}
+
+.item-line.muted {
+  color: #888888;
+  font-size: 24rpx;
+}
+
+.who {
+  font-weight: 600;
+}
+
+.amount {
+  color: #e54d42;
+  font-weight: 600;
+}
+
+.item-diff {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #888888;
+}
+
+/* 少退了又没写备注：要能一眼看见，否则对账时才发现就补不回来了 */
+.diff-warn {
+  color: #e6a23c;
+}
+
+.item-remark {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #a86b00;
+  word-break: break-all;
+}
+
+.item-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+.btn-ghost {
+  background: #f5f5f5;
+  color: #555555;
+  border-radius: 10rpx;
+}
+
+.btn-main {
+  background: #ff9f1c;
+  color: #ffffff;
+  border-radius: 10rpx;
+}
+
+.loading {
+  text-align: center;
+  color: #999999;
+  font-size: 24rpx;
+  padding: 24rpx 0;
+}
+
+.empty {
+  text-align: center;
+  padding: 120rpx 0;
+}
+
+.empty-title {
+  font-size: 30rpx;
+  color: #333333;
+}
+
+.empty-desc {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #999999;
+}
