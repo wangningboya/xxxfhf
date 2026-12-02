@@ -3,6 +3,7 @@ package com.xxxfhf.meal.user;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.xxxfhf.meal.auth.service.PasswordService;
 import com.xxxfhf.meal.config.AppProperties;
+import com.xxxfhf.meal.role.BuiltinRoleInitializer;
 import com.xxxfhf.meal.role.domain.Role;
 import com.xxxfhf.meal.role.mapper.RoleMapper;
 import com.xxxfhf.meal.user.domain.AuditStatus;
@@ -33,11 +34,11 @@ public class AdminAccountInitializer implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(AdminAccountInitializer.class);
 
     /**
-     * 内置商家角色的名称，与 deploy/mysql/init/02-data.sql 的种子数据对应。
+     * 内置商家角色的名称，见 {@link BuiltinRoleInitializer#MERCHANT_ROLE_NAME}。
      *
      * <p>角色主键是数据库自增 BIGINT，脚本里不再写死 id，所以这里只能按名称查。
      */
-    private static final String MERCHANT_ROLE_NAME = "商家";
+    private static final String MERCHANT_ROLE_NAME = BuiltinRoleInitializer.MERCHANT_ROLE_NAME;
 
     private final AppProperties props;
     private final UserMapper userMapper;

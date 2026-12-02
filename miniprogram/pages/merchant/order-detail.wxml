@@ -49,6 +49,13 @@
     <view class="row" wx:if="{{order.payStatus === 'refunded' && refundText}}">
       <text class="row-label">实际退款</text><text class="row-value">¥{{refundText}}</text>
     </view>
+    <!-- 方式与原因：渠道净额（收 − 退）和「为什么退」全靠这两项，缺了只能去台账翻（v3.71） -->
+    <view class="row" wx:if="{{order.payStatus === 'refunded'}}">
+      <text class="row-label">退款方式</text><text class="row-value">{{order.refundMethodLabel || '未记录'}}</text>
+    </view>
+    <view class="row" wx:if="{{order.payStatus === 'refunded'}}">
+      <text class="row-label">退款原因</text><text class="row-value">{{order.refundReasonLabel || '未记录'}}</text>
+    </view>
     <view class="row" wx:if="{{order.payStatus === 'refunded' && order.refundRemark}}">
       <text class="row-label">退款备注</text><text class="row-value">{{order.refundRemark}}</text>
     </view>
@@ -137,6 +144,15 @@
     <view class="btn btn-ghost" wx:if="{{order.payStatus === 'refunding'}}" bindtap="onVoidRefunding">
       其实没收到
     </view>
+    <!--
+      两个出口并排摆着、后果正好相反：一个记账（钱退了），一个撤账（钱没到）。
+      手机上没法悬停，问号点开才弹说明（文案在 utils/refund-help.js，与台账页共用）。
+    -->
+    <view
+      class="help-q"
+      wx:if="{{order.payStatus === 'refunding'}}"
+      catchtap="onHelpRefundExit"
+    >?</view>
     <!-- 打印：权限与看单一致，不新增 order.print（否则所有自定义角色都要重新勾选） -->
     <view
       class="btn btn-ghost"

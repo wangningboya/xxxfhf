@@ -362,6 +362,28 @@
           >
             其实没收到，撤销
           </el-button>
+          <!--
+            两个出口长得像、后果正好相反：一个记账（钱退了），一个撤账（钱没到），
+            点错一次账面就差一笔。解释不放按钮悬停上 —— 按钮是拿来点的，
+            悬停只该给一点点提示；真要讲清楚，在旁边立个问号，想看的才看。
+          -->
+          <el-tooltip
+            v-if="detail.order.payStatus === 'refunding' && auth.has('order.payment')"
+            placement="top"
+            popper-class="tip-wide"
+          >
+            <template #content>
+              <div class="tip-line">
+                <b>标记已退款</b>：钱确实已经退给顾客了。记下实退金额、退款方式与原因，
+                这单从「待退款」移到「已退款」。
+              </div>
+              <div class="tip-line">
+                <b>其实没收到，撤销</b>：核实过钱其实没到账（多半是拒单时「钱收到没有」点错了）。
+                这单改回「未收款」，待退款里不再有它，已收也少一笔。原因必填，顾客能看到。
+              </div>
+            </template>
+            <el-icon class="help-dot"><QuestionFilled /></el-icon>
+          </el-tooltip>
           <el-button v-if="detail.order.cancelRequested && auth.has('order.accept')" type="warning" plain @click="onCancelRequest(true)">
             同意取消
           </el-button>
@@ -571,6 +593,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { QuestionFilled } from '@element-plus/icons-vue';
 import http from '../../api';
 import { useAuthStore } from '../../stores/auth';
 import { useDictStore } from '../../stores/dict';

@@ -1,6 +1,7 @@
 package com.xxxfhf.meal.stat.service;
 
 import com.xxxfhf.meal.menu.domain.DateParam;
+import com.xxxfhf.meal.task.service.TaskHealthService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -26,9 +27,11 @@ import java.time.LocalDate;
 public class DashboardService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final TaskHealthService taskHealthService;
 
-    public DashboardService(JdbcTemplate jdbcTemplate) {
+    public DashboardService(JdbcTemplate jdbcTemplate, TaskHealthService taskHealthService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.taskHealthService = taskHealthService;
     }
 
     /**
@@ -67,9 +70,15 @@ public class DashboardService {
         int pendingCollect = count("SELECT COUNT(*) FROM `order` "
                 + "WHERE status IN ('ready', 'completed') AND pay_status IN ('unpaid', 'claimed')");
 
+        // 系统状态（P0-4）：单列在页面底部，不占待办的数字位 ——
+        // 待办是「要我去做的事」，这条是「系统自己有没有在做事」，性质不同
+        TaskHealthService.TaskHealthView health = taskHealthService.health();
+        TaskHealthBrief taskBrief = new TaskHealthBrief(health.overall(),
+                health.abnormalCount(), health.message());
+
         return new DashboardView(serveDate, pendingAccept, pendingCancel, pendingAudit,
                 pendingAddress, pendingCheck, pendingRefund, pendingCollect,
-                dayOrderCount, dayAmount, pendingPayment, publishedCombos);
+                dayOrderCount, dayAmount, pendingPayment, publishedCombos, taskBrief);
     }
 
     private int count(String sql, Object... args) {
@@ -100,6 +109,14 @@ public class DashboardService {
                                 int pendingAddress, int pendingCheck, int pendingRefund,
                                 int pendingCollect,
                                 int dayOrderCount, long dayAmount,
-                                int pendingPayment, int publishedCombos) {
+                                int pendingPayment, int publishedCombos,
+                                TaskHealthBrief taskHealth) {
+    }
+
+    /**
+     * 工作台只需要三个字段，不把整个健康视图塞进来：
+     * 每行任务的耗时、影响行数属于「点进去看」的信息，首屏不需要。
+     */
+    public record TaskHealthBrief(String overall, int abnormalCount, String message) {
     }
 }

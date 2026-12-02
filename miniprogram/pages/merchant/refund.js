@@ -2,6 +2,7 @@ const app = getApp();
 const { request } = require('../../utils/request');
 const { yuan, timeLabel } = require('../../utils/format');
 const refundFlow = require('../../utils/refund-flow');
+const refundHelp = require('../../utils/refund-help');
 
 /**
  * 退款台账（P0-3 / FR-08）：小程序端只做三件事 —— 看、标记已退、提醒。
@@ -147,6 +148,11 @@ Page({
    * 拒单时把「钱收到没有」点错了，这单才留在这里；只能标「标记已退」
    * 等于记一笔根本没发生的退款。原因必填，会发给顾客。
    */
+  /** 同上：一页一个问号，讲清「标记已退」和「其实没收到」的区别 */
+  onHelpRefundExit() {
+    refundHelp.show();
+  },
+
   onVoidRefunding(e) {
     const id = e.currentTarget.dataset.id;
     if (this.data.busy) {

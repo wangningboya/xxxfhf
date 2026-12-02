@@ -314,7 +314,7 @@ public class FinanceSnapshotService {
         if (snapshot == null) {
             // 未结账：只有当前值，三列里的结账值与变动额不出现
             return new DailyDetail(serveDate, false, null, current, null,
-                    versionItems, List.of(), List.of(), clock.latestCloseable());
+                    versionItems, List.of(), List.of(), clock.latestCloseable(), List.of());
         }
 
         // 变动额用「净已收」：那是实际到手的钱。
@@ -330,7 +330,7 @@ public class FinanceSnapshotService {
 
         return new DailyDetail(serveDate, true, snapshot, current,
                 new ChangeView(change, normalOnly), versionItems, adjusts, orders,
-                clock.latestCloseable());
+                clock.latestCloseable(), snapshotByMethod(snapshot));
     }
 
     private List<AdjustRow> adjustRows(Long snapshotId) {
@@ -455,10 +455,42 @@ public class FinanceSnapshotService {
      *                        前端据此决定「结账」按钮亮不亮 —— 这条边界只在这里算一次，
      *                        客户端自己拿 new Date() 判断迟早会跟服务端差一天。
      */
+    /**
+     * @param snapshotByMethod 结账那一刻的渠道汇总（取自 {@code summary_json}）。
+     *                         未结账、或旧快照没存 JSON 时为空表 —— 前端据此**不显示**
+     *                         结账值，而不是显示 0：0 与「不知道」在账上是两件事。
+     */
     public record DailyDetail(LocalDate serveDate, boolean closed, FinanceDailySnapshot snapshot,
                               FinanceService.FinanceSummary current, ChangeView change,
                               List<VersionItem> versions, List<AdjustRow> adjusts,
-                              List<SnapshotRow> orders, LocalDate latestCloseable) {
+                              List<SnapshotRow> orders, LocalDate latestCloseable,
+                              List<FinanceService.MethodSummary> snapshotByMethod) {
+    }
+
+    /**
+     * 从快照的 {@code summary_json} 取回渠道汇总。
+     *
+     * <p>为什么不另存一张渠道快照表：这张表的唯一用途是「结账时微信多少」，一个月 30 行、
+     * 一年 365 行，为它建表建索引不值；而 {@code summary_json} 本来就是整份
+     * {@link FinanceService.FinanceSummary} 的存档，渠道数在里面。
+     *
+     * <p>解析失败**不抛异常**：主表六桶的数字在列上已经安全，渠道只是附加信息，
+     * 为它让整个对账页打不开是本末倒置。返回空表，前端不显示结账值。
+     */
+    private List<FinanceService.MethodSummary> snapshotByMethod(FinanceDailySnapshot snapshot) {
+        String json = snapshot == null ? null : snapshot.getSummaryJson();
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            FinanceService.FinanceSummary parsed =
+                    objectMapper.readValue(json, FinanceService.FinanceSummary.class);
+            return parsed.byMethod() == null ? List.of() : parsed.byMethod();
+        } catch (Exception ex) {
+            log.warn("快照 {} v{} 的 summary_json 解析失败，渠道结账值不可用",
+                    snapshot.getServeDate(), snapshot.getVersion(), ex);
+            return List.of();
+        }
     }
 
     /**

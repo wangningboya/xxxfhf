@@ -25,10 +25,14 @@ import java.util.List;
  *
  * <p>逐单独立事务（由 {@code expirePending} 的 {@code @Transactional} 保证）：
  * 一单数据异常不该让后面几十单都关不掉。
+ *
+ * <p>P0-4 起：这是 **P0 级任务**（一天只跑一次，失败一次就错一整天），单次失败即告警；
+ * 汇总消息加了「关闭 0 单不发」的守卫 —— 否则手动点一次也会给商家推一条
+ * 「今天关闭了 0 单」的骚扰。
  */
 @Component
 @ConditionalOnProperty(prefix = "app.schedule", name = "enabled", havingValue = "true", matchIfMissing = true)
-public class ExpireOrderTask {
+public class ExpireOrderTask implements ScheduledTask {
 
     private static final Logger log = LoggerFactory.getLogger(ExpireOrderTask.class);
 
@@ -43,41 +47,62 @@ public class ExpireOrderTask {
     private final OrderService orderService;
     private final NotifyService notifyService;
     private final ServeDateClock clock;
+    private final TaskRunRecorder recorder;
 
     public ExpireOrderTask(JdbcTemplate jdbcTemplate, OrderService orderService,
-                           NotifyService notifyService, ServeDateClock clock) {
+                           NotifyService notifyService, ServeDateClock clock,
+                           TaskRunRecorder recorder) {
         this.jdbcTemplate = jdbcTemplate;
         this.orderService = orderService;
         this.notifyService = notifyService;
         this.clock = clock;
+        this.recorder = recorder;
+    }
+
+    @Override
+    public TaskDef def() {
+        return TaskDef.EXPIRE_ORDER;
     }
 
     @Scheduled(cron = "${app.schedule.expire-order-cron}")
     public void scan() {
-        try {
-            LocalDate today = clock.today();
-            List<Long> ids = jdbcTemplate.queryForList(SCAN_SQL, Long.class, today, BATCH_LIMIT);
-            if (ids.isEmpty()) {
-                log.debug("过期未接单扫描：无命中（today={}）", today);
-                return;
-            }
+        recorder.run(def(), TriggerType.SCHEDULE, 0L, this::execute);
+    }
 
-            int closed = 0;
-            for (Long orderId : ids) {
-                try {
-                    if (orderService.expirePending(orderId)) {
-                        closed++;
-                    }
-                } catch (Exception ex) {
-                    log.error("关闭过期订单失败 orderId={}", orderId, ex);
-                }
-            }
-            log.info("过期未接单扫描：命中 {} 单，实际关闭 {} 单", ids.size(), closed);
-            // 商家只收一条汇总：早上不该被几十条「已自动关闭」刷屏
-            notifyService.orderExpiredSummary(closed);
-        } catch (Exception ex) {
-            // 定时任务异常不能抛出去，否则调度线程会静默停止后续触发
-            log.error("过期未接单扫描任务执行失败", ex);
+    @Override
+    public int execute() {
+        LocalDate today = clock.today();
+        List<Long> ids = jdbcTemplate.queryForList(SCAN_SQL, Long.class, today, BATCH_LIMIT);
+        if (ids.isEmpty()) {
+            log.debug("过期未接单扫描：无命中（today={}）", today);
+            return 0;
         }
+
+        int closed = 0;
+        int failed = 0;
+        String firstError = null;
+        for (Long orderId : ids) {
+            try {
+                if (orderService.expirePending(orderId)) {
+                    closed++;
+                }
+            } catch (Exception ex) {
+                failed++;
+                if (firstError == null) {
+                    firstError = "orderId=" + orderId + "：" + ex.getMessage();
+                }
+                log.error("关闭过期订单失败 orderId={}", orderId, ex);
+            }
+        }
+        log.info("过期未接单扫描：命中 {} 单，实际关闭 {} 单", ids.size(), closed);
+        // 商家只收一条汇总：早上不该被几十条「已自动关闭」刷屏。
+        // 0 单不发：手动执行或空跑时会多一条「关闭了 0 单」的无意义推送
+        if (closed > 0) {
+            notifyService.orderExpiredSummary(closed);
+        }
+        if (failed > 0) {
+            throw new TaskPartialFailureException(ids.size(), failed, firstError);
+        }
+        return closed;
     }
 }

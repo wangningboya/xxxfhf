@@ -175,3 +175,43 @@ page {
 .bottom-gap {
   height: 160rpx;
 }
+
+/*
+ * 按钮旁的「?」帮助点。
+ * 手机上不存在 hover，说明只能点开看；放在按钮右侧（bottom-bar 里）或提示条末尾（列表页），
+ * 文案统一由 utils/refund-help.js 出，避免两页各说一套。
+ */
+.help-q {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48rpx;
+  height: 48rpx;
+  margin-left: 12rpx;
+  border: 1rpx solid #d9d9d9;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #9a9a9a;
+  font-size: 28rpx;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+/* 提示条里的问号要跟着文字中线走，尺寸也收小一档 */
+.help-q-inline {
+  width: 40rpx;
+  height: 40rpx;
+  margin-left: 8rpx;
+  font-size: 24rpx;
+  vertical-align: middle;
+}
+
+.tip-help {
+  display: flex;
+  align-items: flex-start;
+}
+
+.tip-text {
+  flex: 1;
+}

@@ -8,7 +8,6 @@ import com.xxxfhf.meal.user.domain.User;
 import com.xxxfhf.meal.user.mapper.UserMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,11 +28,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 缺任何一条都不会报错，只会「安静地读出 null」。
  *
  * 运行前提：数据库可连（本地 MySQL 或 docker compose 起的 mysql），且已执行建表脚本。
- * 未配置 APP_JWT_SECRET 时自动跳过，避免把「没配环境」误判成代码问题。
+ *
+ * <p><b>不设跳过条件</b>：这条以前挂 {@code @EnabledIfEnvironmentVariable(APP_JWT_SECRET)}，
+ * 而 APP_JWT_SECRET 是 shell 环境变量（application-dev.yml 里的默认值不算），本机不 export
+ * 它就整类 skip —— 报告永远是绿的，这两条却从未真正执行过。数据库连不上时它会红：
+ * 那是环境没配，堆栈一看就知道，比「安静地假装通过」强。
  */
 @SpringBootTest
 @Transactional
-@EnabledIfEnvironmentVariable(named = "APP_JWT_SECRET", matches = "(?s).{32,}")
 class JsonFieldMappingTest {
 
     @Autowired

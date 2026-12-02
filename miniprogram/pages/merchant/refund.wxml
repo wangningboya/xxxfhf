@@ -8,8 +8,13 @@
     </view>
   </view>
 
-  <view class="tip" wx:if="{{tab === 'refunding'}}">
-    钱已经收了、单子已经没了，但还没退给顾客。挂得最久的排最前，退完点「标记已退」。
+  <view class="tip tip-help" wx:if="{{tab === 'refunding'}}">
+    <text class="tip-text">钱已经收了、单子已经没了，但还没退给顾客。挂得最久的排最前，退完点「标记已退」。</text>
+    <!--
+      「标记已退 / 其实没收到」的区别：每行都挂一个问号太吵，一页挂一个就够 ——
+      文案与订单详情页共用 utils/refund-help.js。
+    -->
+    <text class="help-q help-q-inline" catchtap="onHelpRefundExit">?</text>
   </view>
   <view class="tip" wx:else>
     已退的记录不能在这里改。金额填错了请到网页后台更正，那边会要求填原因并留档。

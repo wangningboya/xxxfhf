@@ -11,18 +11,23 @@ import com.xxxfhf.meal.finance.domain.FinanceDailySnapshot;
 import com.xxxfhf.meal.menu.ServeDateClock;
 import com.xxxfhf.meal.order.domain.Order;
 import com.xxxfhf.meal.order.domain.OrderItem;
+import com.xxxfhf.meal.order.domain.OrderLogActions;
 import com.xxxfhf.meal.order.domain.OrderStatus;
+import com.xxxfhf.meal.order.domain.OrderStatusLog;
 import com.xxxfhf.meal.order.domain.PayMethod;
 import com.xxxfhf.meal.order.domain.PayStatus;
 import com.xxxfhf.meal.order.mapper.OrderMapper;
+import com.xxxfhf.meal.order.mapper.OrderStatusLogMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 对账视图（F-4.16）。
@@ -43,10 +48,13 @@ import java.util.Map;
 public class FinanceService {
 
     private final OrderMapper orderMapper;
+    private final OrderStatusLogMapper statusLogMapper;
     private final ServeDateClock clock;
 
-    public FinanceService(OrderMapper orderMapper, ServeDateClock clock) {
+    public FinanceService(OrderMapper orderMapper, OrderStatusLogMapper statusLogMapper,
+                          ServeDateClock clock) {
         this.orderMapper = orderMapper;
+        this.statusLogMapper = statusLogMapper;
         this.clock = clock;
     }
 
@@ -114,6 +122,8 @@ public class FinanceService {
      *       「用户声称已付款」都不算 —— 没到手的钱不能进渠道账。</li>
      *   <li><b>退款按 refund_method 归集，不按原收款方式</b>。微信收的钱退的现金，
      *       减少的是现金，不是微信。这正是「退到哪个口袋」必须单独记的原因。</li>
+     *   <li><b>待退的钱记在「其中待退」，不从净额里扣</b>。钱此刻还在这个口袋里，
+     *       钱包余额上看得见；扣掉反而与银行/账单对不上。单列只为提醒它已经许出去了。</li>
      * </ul>
      *
      * <p>历史单没有 {@code pay_method} / {@code refund_method}，归到「未记录」一行，
@@ -122,12 +132,17 @@ public class FinanceService {
     private List<MethodSummary> byMethod(List<Order> orders) {
         Map<String, int[]> received = new LinkedHashMap<>();
         Map<String, int[]> refunded = new LinkedHashMap<>();
+        // 「其中待退」：refunding 的钱确实还在这个口袋里，只是已经许出去要还
+        Map<String, int[]> pending = new LinkedHashMap<>();
         for (Order order : orders) {
             String pay = order.getPayStatus() == null ? "" : order.getPayStatus();
             int amount = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
             if (PayStatus.PAID.equals(pay) || PayStatus.REFUNDING.equals(pay)
                     || PayStatus.REFUNDED.equals(pay)) {
                 accumulate(received, blankToEmpty(order.getPayMethod()), amount);
+            }
+            if (PayStatus.REFUNDING.equals(pay)) {
+                accumulate(pending, blankToEmpty(order.getPayMethod()), amount);
             }
             if (PayStatus.REFUNDED.equals(pay)) {
                 int back = refundedAmount(order);
@@ -136,25 +151,82 @@ public class FinanceService {
                 }
             }
         }
+        Map<String, Integer> mismatches = claimMismatches(orders);
         List<String> methods = new ArrayList<>(received.keySet());
         for (String method : refunded.keySet()) {
             if (!methods.contains(method)) {
                 methods.add(method);
             }
         }
-        // 「未记录」永远排最后：它是历史数据的残留，不该夹在微信和支付宝中间
+        // 「未记录」永远排最后：它是历史数据的残留，不该夹在微信和支付宝中间。
+        // 但只有真有钱落在这一行时才加 —— 空白的一天也摆一行 0，会让人以为数据有问题
         methods.remove("");
-        methods.add("");
+        int[] blankIn = received.getOrDefault("", new int[2]);
+        int[] blankOut = refunded.getOrDefault("", new int[2]);
+        if (blankIn[1] > 0 || blankOut[1] > 0) {
+            methods.add("");
+        }
 
         List<MethodSummary> rows = new ArrayList<>();
         for (String method : methods) {
             int[] in = received.getOrDefault(method, new int[2]);
             int[] out = refunded.getOrDefault(method, new int[2]);
+            int[] hold = pending.getOrDefault(method, new int[2]);
             rows.add(new MethodSummary(method,
                     method.isEmpty() ? "未记录" : PayMethod.label(method),
-                    in[0], in[1], out[0], out[1]));
+                    in[0], in[1], out[0], out[1], hold[0], hold[1],
+                    mismatches.getOrDefault(method, 0), in[0] - out[0]));
         }
         return rows;
+    }
+
+    /**
+     * 申报与确认的「方式」对不上的笔数（FR-04）：用户说微信、商家记了现金这类。
+     *
+     * <p>为什么要单独算：钱确实收了，金额也对，但**对账单上的一笔会出现在另一个渠道里**。
+     * 不标出来，商家拿支付宝账单核不上时只会怀疑自己漏记，而真相是确认时点错了方式。
+     *
+     * <p>数据源只能是 {@code order_status_log} 的 {@code pay.claim}：确认收款时
+     * {@code pay_method} 被覆盖成商家的选择，用户申报的原值只剩日志里那一条。
+     *
+     * <p>归属：算在**商家确认的那个口袋**（钱实际进的地方），不是用户申报的口袋 ——
+     * 行是「钱的去向」，标在它该在的行上，核账时才找得到。
+     */
+    private Map<String, Integer> claimMismatches(List<Order> orders) {
+        Map<Long, String> actual = new HashMap<>();
+        for (Order order : orders) {
+            String pay = order.getPayStatus() == null ? "" : order.getPayStatus();
+            if (order.getId() != null && (PayStatus.PAID.equals(pay)
+                    || PayStatus.REFUNDING.equals(pay) || PayStatus.REFUNDED.equals(pay))) {
+                actual.put(order.getId(), blankToEmpty(order.getPayMethod()));
+            }
+        }
+        Map<String, Integer> result = new HashMap<>();
+        if (actual.isEmpty()) {
+            return result;
+        }
+        List<OrderStatusLog> logs = statusLogMapper.selectList(
+                Wrappers.<OrderStatusLog>lambdaQuery()
+                        .in(OrderStatusLog::getOrderId, actual.keySet())
+                        .eq(OrderStatusLog::getAction, OrderLogActions.PAY_CLAIM)
+                        .orderByAsc(OrderStatusLog::getCreatedAt));
+        // 一单只算一次：万一申报过两次（取消后重下之类），以最后一次为准
+        Map<Long, String> claimed = new LinkedHashMap<>();
+        for (OrderStatusLog entry : logs) {
+            // 老版本用户端申报时不带方式，没有可比的，跳过而不是当成「不一致」
+            if (entry.getPayMethod() == null || entry.getPayMethod().isBlank()) {
+                continue;
+            }
+            claimed.put(entry.getOrderId(), entry.getPayMethod());
+        }
+        for (Map.Entry<Long, String> entry : claimed.entrySet()) {
+            String pocket = actual.get(entry.getKey());
+            if (pocket == null || Objects.equals(pocket, entry.getValue())) {
+                continue;
+            }
+            result.merge(pocket, 1, Integer::sum);
+        }
+        return result;
     }
 
     private static void accumulate(Map<String, int[]> target, String key, int amount) {
@@ -287,6 +359,10 @@ public class FinanceService {
     /**
      * 导出对账 Excel。
      *
+     * <p>三个 Sheet：对账汇总（六桶 + 勾稽）、订单明细、按收款方式（P0-2）。
+     * 前两个的名字与列序**不能动**：会计手里有按列位置取数的旧表，加 Sheet 是往后加，
+     * 改列序是让人家的公式全部错位。
+     *
      * @param snapshot 该日已结账时传快照：汇总表会**多出一列「结账值」**，
      *                 与当前值并排。不传（未结账）则该列留空。
      *                 <p>为什么不给已结账日单独出两份文件：会计要的是「当时报了多少、
@@ -340,12 +416,41 @@ public class FinanceService {
                     itemsSummary(order)));
         }
 
+        // 渠道表（P0-2 / FR-05）：合计行与「净已收」并列，这张表才能自己证明对错。
+        // 会计拿到的如果只有各渠道的数字，对不上时还得回头问开发「哪个是真的」。
+        List<MethodExcelRow> methodRows = new ArrayList<>();
+        int sumReceived = 0;
+        int sumRefunded = 0;
+        int sumPending = 0;
+        int sumNet = 0;
+        int sumMismatch = 0;
+        for (MethodSummary row : summary.byMethod()) {
+            methodRows.add(new MethodExcelRow(row.label(), yuan(row.receivedAmount()),
+                    row.receivedCount(), yuan(row.refundedAmount()), row.refundedCount(),
+                    yuan(row.pendingAmount()), row.pendingCount(), yuan(row.netAmount()),
+                    row.mismatchCount(), ""));
+            sumReceived += row.receivedAmount();
+            sumRefunded += row.refundedAmount();
+            sumPending += row.pendingAmount();
+            sumNet += row.netAmount();
+            sumMismatch += row.mismatchCount();
+        }
+        methodRows.add(new MethodExcelRow("合计", yuan(sumReceived), 0, yuan(sumRefunded), 0,
+                yuan(sumPending), 0, yuan(sumNet), sumMismatch, ""));
+        methodRows.add(new MethodExcelRow("净已收（与「对账汇总」同口径，应为上面的合计）", "", 0, "", 0,
+                "", 0, yuan(summary.check().netReceived()), 0, ""));
+        methodRows.add(new MethodExcelRow("差（合计 − 净已收，不为 0 说明有取消单的钱还挂着）", "", 0, "", 0,
+                "", 0, yuan(sumNet - summary.check().netReceived()), 0,
+                sumNet == summary.check().netReceived() ? "对得上" : "请核查"));
+
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ExcelWriter writer = EasyExcel.write(out).build()) {
             writer.write(summaryRows, EasyExcel.writerSheet(0, "对账汇总")
                     .head(SummaryExcelRow.class).build());
             writer.write(detailRows, EasyExcel.writerSheet(1, closed ? "订单明细（当前）" : "订单明细")
                     .head(DetailExcelRow.class).build());
+            writer.write(methodRows, EasyExcel.writerSheet(2, "按收款方式")
+                    .head(MethodExcelRow.class).build());
         }
         return out.toByteArray();
     }
@@ -436,15 +541,23 @@ public class FinanceService {
      * @param receivedCount    该渠道收款的单数
      * @param refundedAmount   从该渠道退出去的钱（分）
      * @param refundedCount    该渠道退款的笔数
-     * @param netAmount        净额 = 收到 − 退出
+     * @param pendingAmount    <b>其中待退</b>：还在这个口袋里、但已经答应要退的钱（分）。
+     *                         是 {@code receivedAmount} 的一部分，<b>不从净额里扣</b> ——
+     *                         钱此刻确实还在手上，钱包余额里看得到它。单列出来是为了
+     *                         提醒「这笔净额不是能自由支配的钱」。
+     * @param pendingCount     其中待退的笔数
+     * @param mismatchCount    用户申报的方式与商家确认的不一致的单数（FR-04），
+     *                         按商家确认的口袋归集
+     * @param netAmount        净额 = 收到 − 退出（含待退，见 {@code pendingAmount}）
      */
     public record MethodSummary(String method, String label, int receivedAmount, int receivedCount,
-                                int refundedAmount, int refundedCount, int netAmount) {
+                                int refundedAmount, int refundedCount, int pendingAmount,
+                                int pendingCount, int mismatchCount, int netAmount) {
 
         public MethodSummary(String method, String label, int receivedAmount, int receivedCount,
                              int refundedAmount, int refundedCount) {
             this(method, label, receivedAmount, receivedCount, refundedAmount, refundedCount,
-                    receivedAmount - refundedAmount);
+                    0, 0, 0, receivedAmount - refundedAmount);
         }
     }
 
@@ -598,6 +711,96 @@ public class FinanceService {
 
         public String getItems() {
             return items;
+        }
+    }
+
+    /**
+     * 「按收款方式」Sheet（FR-05）。
+     *
+     * <p>三行是特意留的：各渠道、合计、净已收。前两行能算，第三行是**别人算的**
+     * （对账汇总那条恒等式的净已收）。两个独立来源的数并排放着，才是校验；
+     * 只放自己算的合计，等于自己证明自己。
+     */
+    @ColumnWidth(44)
+    public static class MethodExcelRow {
+
+        @ExcelProperty("收款方式")
+        private String label;
+        @ExcelProperty("收到（元）")
+        private String receivedAmount;
+        @ExcelProperty("收款笔数")
+        private int receivedCount;
+        @ExcelProperty("退出（元）")
+        private String refundedAmount;
+        @ExcelProperty("退款笔数")
+        private int refundedCount;
+        @ExcelProperty("其中待退（元）")
+        private String pendingAmount;
+        @ExcelProperty("待退笔数")
+        private int pendingCount;
+        @ExcelProperty("净额（元）")
+        private String netAmount;
+        @ExcelProperty("申报≠确认（笔）")
+        private int mismatchCount;
+        @ExcelProperty("核对")
+        private String note;
+
+        public MethodExcelRow() {
+        }
+
+        public MethodExcelRow(String label, String receivedAmount, int receivedCount,
+                              String refundedAmount, int refundedCount, String pendingAmount,
+                              int pendingCount, String netAmount, int mismatchCount, String note) {
+            this.label = label;
+            this.receivedAmount = receivedAmount;
+            this.receivedCount = receivedCount;
+            this.refundedAmount = refundedAmount;
+            this.refundedCount = refundedCount;
+            this.pendingAmount = pendingAmount;
+            this.pendingCount = pendingCount;
+            this.netAmount = netAmount;
+            this.mismatchCount = mismatchCount;
+            this.note = note;
+        }
+
+        public String getLabel() {
+            return label;
+        }
+
+        public String getReceivedAmount() {
+            return receivedAmount;
+        }
+
+        public int getReceivedCount() {
+            return receivedCount;
+        }
+
+        public String getRefundedAmount() {
+            return refundedAmount;
+        }
+
+        public int getRefundedCount() {
+            return refundedCount;
+        }
+
+        public String getPendingAmount() {
+            return pendingAmount;
+        }
+
+        public int getPendingCount() {
+            return pendingCount;
+        }
+
+        public String getNetAmount() {
+            return netAmount;
+        }
+
+        public int getMismatchCount() {
+            return mismatchCount;
+        }
+
+        public String getNote() {
+            return note;
         }
     }
 }

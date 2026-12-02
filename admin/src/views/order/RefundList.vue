@@ -80,12 +80,26 @@
       <el-table-column label="备注" min-width="150" show-overflow-tooltip>
         <template #default="{ row }">{{ row.refundRemark || '—' }}</template>
       </el-table-column>
-      <el-table-column label="操作" :width="tab === 'refunding' ? 148 : 110" fixed="right">
+      <el-table-column label="操作" :width="tab === 'refunding' ? 172 : 110" fixed="right">
         <template #default="{ row }">
           <template v-if="tab === 'refunding' && auth.has('order.payment')">
             <el-button type="primary" link @click="openRefund(row)">标记已退</el-button>
             <!-- 撤销待退款：拒单时「钱收到没有」点错了，这单会一直挂在这里 -->
             <el-button type="danger" link @click="openVoid(row)">未收到</el-button>
+            <!-- 一行里两个动作方向相反：一个记账、一个撤账。解释立在问号上，不占按钮的悬停 -->
+            <el-tooltip placement="top" popper-class="tip-wide">
+              <template #content>
+                <div class="tip-line">
+                  <b>标记已退</b>：钱确实已经退给顾客了。填实退金额、退款方式与原因，
+                  这行从「待退款」移到「已退款」。
+                </div>
+                <div class="tip-line">
+                  <b>未收到</b>：核实过钱其实没到账。这行改回「未收款」，待退款里不再有它，
+                  已收也少一笔。原因必填，顾客能看到。
+                </div>
+              </template>
+              <el-icon class="help-dot"><QuestionFilled /></el-icon>
+            </el-tooltip>
           </template>
           <el-button
             v-else-if="tab === 'refunded' && auth.has('order.payment')"
@@ -171,6 +185,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { QuestionFilled } from '@element-plus/icons-vue';
 import http, { download } from '../../api';
 import { useAuthStore } from '../../stores/auth';
 import { useDictStore } from '../../stores/dict';

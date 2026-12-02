@@ -104,7 +104,15 @@ class ConfigControllerTest {
 
         ArgumentCaptor<Map<String, String>> captor = ArgumentCaptor.captor();
         verify(configService).setAll(captor.capture());
-        assertThat(captor.getValue()).containsEntry(ConfigKey.CUTOFF_TIME, "9:00");
+        // 六个键逐个断言：只验一个的话，校验逻辑把其余五个改写/丢掉都发现不了。
+        // 原样落库是这一层的约定（校验只读不写），包括 SHOP_PHONE 留空也照存空串。
+        assertThat(captor.getValue())
+                .containsEntry(ConfigKey.CUTOFF_TIME, "9:00")
+                .containsEntry(ConfigKey.PICKUP_SLOTS, "[\"11:00-11:30\",\"午餐 12:00-12:30\"]")
+                .containsEntry(ConfigKey.DELIVERY_FEE, "500")
+                .containsEntry(ConfigKey.PREPAY_RELEASE_MINUTES, "30")
+                .containsEntry(ConfigKey.CANCEL_REQUEST_TIMEOUT_HOURS, "0")
+                .containsEntry(ConfigKey.SHOP_PHONE, "");
     }
 
     private static Map<String, String> values(String... keyValuePairs) {

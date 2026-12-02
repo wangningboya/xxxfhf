@@ -30,70 +30,92 @@ import java.util.List;
  * <p><b>回溯窗口</b>：默认最多补最近 30 天。上线前更早的历史不批量钉成「正式账」——
  * 那些日子的数据本身可能不完整，一次性盖上章反而制造了一份不可信的账。
  * 需要时可以在对账页逐日手动结。
+ *
+ * <p><b>手动执行安全（P0-4）</b>：扫描 SQL 带 {@code NOT EXISTS (finance_daily_snapshot)}，
+ * 只挑没结过的日子，绝不会给已结账日生成新版本 —— 这是「手动执行按钮」敢对
+ * 这个 P0 任务开放的前提。
+ *
+ * <p>P0 级：一天只跑一次，失败一次就有一天的账没被固定，所以单次失败即告警。
  */
 @Component
 @ConditionalOnProperty(prefix = "app.schedule", name = "enabled", havingValue = "true", matchIfMissing = true)
-public class FinanceCloseTask {
+public class FinanceCloseTask implements ScheduledTask {
 
     private static final Logger log = LoggerFactory.getLogger(FinanceCloseTask.class);
 
-    /** 系统操作人固定写 0，与 refund_operator 的约定一致 */
+    /** 兜底操作人写 0：与「系统经办」的约定一致 */
     private static final long SYSTEM_OPERATOR = 0L;
 
     private final JdbcTemplate jdbcTemplate;
     private final FinanceSnapshotService snapshotService;
     private final ServeDateClock clock;
-
-    /** 兜底最多往回看多少天；设 0 表示只补「到期那一天」 */
-    @Value("${app.finance.close-lookback-days:30}")
-    private int lookbackDays;
+    private final TaskRunRecorder recorder;
+    private final int lookbackDays;
 
     public FinanceCloseTask(JdbcTemplate jdbcTemplate, FinanceSnapshotService snapshotService,
-                            ServeDateClock clock) {
+                            ServeDateClock clock, TaskRunRecorder recorder,
+                            @Value("${app.finance.close-lookback-days:30}") int lookbackDays) {
         this.jdbcTemplate = jdbcTemplate;
         this.snapshotService = snapshotService;
         this.clock = clock;
+        this.recorder = recorder;
+        this.lookbackDays = lookbackDays;
+    }
+
+    @Override
+    public TaskDef def() {
+        return TaskDef.FINANCE_CLOSE;
     }
 
     @Scheduled(cron = "${app.schedule.finance-close-cron}")
     public void scan() {
-        try {
-            LocalDate today = clock.today();
-            // 供餐日之后第 2 天才到期：D+1 那天还在收尾款，不该提前盖章
-            LocalDate due = today.minusDays(2);
-            LocalDate floor = lookbackDays <= 0 ? due : due.minusDays(lookbackDays - 1L);
-            if (floor.isAfter(due)) {
-                floor = due;
-            }
+        recorder.run(def(), TriggerType.SCHEDULE, 0L, this::execute);
+    }
 
-            List<LocalDate> dates = jdbcTemplate.queryForList(
-                    "SELECT DISTINCT o.serve_date FROM `order` o "
-                            + "WHERE o.serve_date BETWEEN ? AND ? "
-                            + "AND NOT EXISTS (SELECT 1 FROM finance_daily_snapshot s "
-                            + "                WHERE s.serve_date = o.serve_date) "
-                            + "ORDER BY o.serve_date ASC",
-                    LocalDate.class, floor, due);
-
-            if (dates.isEmpty()) {
-                log.debug("日结兜底：无待结日期（{} ~ {}）", floor, due);
-                return;
-            }
-
-            int closed = 0;
-            for (LocalDate date : dates) {
-                try {
-                    snapshotService.close(date, FinanceSnapshotService.TRIGGER_AUTO,
-                            SYSTEM_OPERATOR, null);
-                    closed++;
-                } catch (Exception ex) {
-                    // 单日失败不中断整批：某天数据异常不该让后面几天都结不了
-                    log.error("日结兜底失败 serveDate={}", date, ex);
-                }
-            }
-            log.info("日结兜底完成：待结 {} 天，实际生成 {} 份快照", dates.size(), closed);
-        } catch (Exception ex) {
-            // 定时任务异常不能抛出去，否则调度线程会静默停止后续触发
-            log.error("日结兜底任务执行失败", ex);
+    @Override
+    public int execute() {
+        LocalDate today = clock.today();
+        // 供餐日之后第 2 天才到期：D+1 那天还在收尾款，不该提前盖章
+        LocalDate due = today.minusDays(2);
+        LocalDate floor = lookbackDays <= 0 ? due : due.minusDays(lookbackDays - 1L);
+        if (floor.isAfter(due)) {
+            floor = due;
         }
+
+        List<LocalDate> dates = jdbcTemplate.queryForList(
+                "SELECT DISTINCT o.serve_date FROM `order` o "
+                        + "WHERE o.serve_date BETWEEN ? AND ? "
+                        + "AND NOT EXISTS (SELECT 1 FROM finance_daily_snapshot s "
+                        + "                WHERE s.serve_date = o.serve_date) "
+                        + "ORDER BY o.serve_date ASC",
+                LocalDate.class, floor, due);
+
+        if (dates.isEmpty()) {
+            log.debug("日结兜底：无待结日期（{} ~ {}）", floor, due);
+            return 0;
+        }
+
+        int closed = 0;
+        int failed = 0;
+        String firstError = null;
+        for (LocalDate date : dates) {
+            try {
+                snapshotService.close(date, FinanceSnapshotService.TRIGGER_AUTO,
+                        SYSTEM_OPERATOR, null);
+                closed++;
+            } catch (Exception ex) {
+                // 单日失败不中断整批：某天数据异常不该让后面几天都结不了
+                failed++;
+                if (firstError == null) {
+                    firstError = date + "：" + ex.getMessage();
+                }
+                log.error("日结兜底失败 serveDate={}", date, ex);
+            }
+        }
+        log.info("日结兜底完成：待结 {} 天，实际生成 {} 份快照", dates.size(), closed);
+        if (failed > 0) {
+            throw new TaskPartialFailureException(dates.size(), failed, firstError);
+        }
+        return closed;
     }
 }

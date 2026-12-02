@@ -4,6 +4,7 @@ const { yuan, dateStr, timeLabel, durationText } = require('../../utils/format')
 const dict = require('../../utils/dict');
 const payMethod = require('../../utils/pay-method');
 const refundFlow = require('../../utils/refund-flow');
+const refundHelp = require('../../utils/refund-help');
 const { errorText } = require('../../utils/print/error-text');
 
 Page({
@@ -354,6 +355,16 @@ Page({
    * 拒单时把「钱收到没有」点错了，这单就挂在待退款里；没有这条路，
    * 只能标「标记已退款」，记一笔根本没发生的退款。原因必填，会发给顾客。
    */
+  /**
+   * 「标记已退款 / 其实没收到」的区别（v3.72）。
+   *
+   * 两个按钮并排摆着、后果相反：一个记账、一个撤账。手机上没法悬停，
+   * 所以在按钮右侧立一个问号，点开看完整说明。
+   */
+  onHelpRefundExit() {
+    refundHelp.show();
+  },
+
   onVoidRefunding() {
     wx.showModal({
       title: '撤销待退款',

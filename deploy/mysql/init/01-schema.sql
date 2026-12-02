@@ -561,4 +561,33 @@ CREATE TABLE IF NOT EXISTS `finance_snapshot_adjust` (
     KEY `idx_adjust_order_no` (`order_no`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='结账后的差异调整（补收 / 改账）';
 
+-- -----------------------------------------------------------------------------
+-- 定时任务执行记录（P0-4）
+--
+-- 为什么成功也记：只记失败的话，唯一能证明「它跑过」的只有 logs/ 里的文本，
+-- 而文本会被轮转、也拿不到「影响了几行」。表里没有记录 = 没人知道它今天跑没跑。
+--
+-- 为什么记 instance：现在是单实例，但「这条记录是谁写的」在排查
+-- 「两台机器各跑了一遍」这类问题时是唯一线索。字段便宜，后补很贵。
+--
+-- 为什么没有 fail_streak 列：「连续失败几次」是查询时的派生结论（从最新往回数），
+-- 存成列就要在每次插入时维护一致，反而多一个可能出错的地方。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `task_run_log` (
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `task_code`     VARCHAR(64)  NOT NULL COMMENT '任务标识，与 TaskDef 的 code 一致',
+    `trigger_type`  VARCHAR(16)  NOT NULL COMMENT 'schedule 定时触发 / manual 手动执行',
+    `operator_id`   BIGINT       NOT NULL DEFAULT 0 COMMENT '手动执行的操作人；定时为 0',
+    `started_at`    DATETIME     NOT NULL COMMENT '开始时间',
+    `finished_at`   DATETIME     NOT NULL COMMENT '结束时间',
+    `duration_ms`   INT          NOT NULL DEFAULT 0 COMMENT '耗时（毫秒）',
+    `result`        VARCHAR(16)  NOT NULL COMMENT 'success / fail',
+    `affected_rows` INT          NOT NULL DEFAULT 0 COMMENT '影响行数（释放份数 / 关单数 / 结账天数 / 删除条数）',
+    `error_msg`     VARCHAR(500)          DEFAULT NULL COMMENT '失败原因，截断 500 字',
+    `instance`      VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '执行实例（主机名:PID）',
+    PRIMARY KEY (`id`),
+    KEY `idx_task_started` (`task_code`, `started_at`),
+    KEY `idx_task_result` (`result`, `started_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='定时任务执行记录（成功也记，用于证明跑过与判定超期）';
+
 SET FOREIGN_KEY_CHECKS = 1;

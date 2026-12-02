@@ -71,7 +71,9 @@ class UserAuditServiceTest {
         UserAuditService.UserRow row = service.audit(OPERATOR, TARGET, AuditAction.APPROVE, null);
 
         assertThat(row.auditStatus()).isEqualTo(AuditStatus.APPROVED);
-        assertThat(row.canAudit()).as("通过之后按钮就不再显示了").isTrue();
+        // canAudit 的真实含义是「有没有昵称、列表里还能不能继续操作」，与审核状态无关：
+        // 已通过的用户仍可停用，所以这里应为 true。原先的描述「按钮不再显示」与断言相反。
+        assertThat(row.canAudit()).as("昵称已填，列表里仍可继续操作（停用）").isTrue();
         assertThat(user.getApprovedAt()).as("通过时间必须落库").isNotNull();
         assertThat(user.getRejectReason()).as("通过后不应残留驳回原因").isNull();
         verify(userMapper).updateById(user);

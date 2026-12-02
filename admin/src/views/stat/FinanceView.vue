@@ -258,31 +258,86 @@
         <el-empty v-if="adjusts.length === 0" description="结账后没有发生金额变化" />
       </el-tab-pane>
 
-      <!-- 渠道汇总（P0-2）：与六桶同一份计算，不分渠道就只能看到总账一个数 -->
+      <!--
+        渠道汇总（P0-2）：与六桶同一份计算，不分渠道就只能看到总账一个数。
+        这张表的价值不在多一个数字，而在于它**能自己证明对不对**：合计必须等于「净已收」。
+        不等的时候不用问开发，差额自己就说了话。
+      -->
       <el-tab-pane label="渠道汇总" name="method">
-        <el-table :data="current.byMethod || []" border size="small" style="width: 100%">
-          <el-table-column prop="label" label="收款方式" width="140" />
-          <el-table-column label="收到" width="130" align="right">
-            <template #default="{ row }">¥{{ yuan(row.receivedAmount) }}</template>
-          </el-table-column>
-          <el-table-column label="笔数" width="90" align="right">
-            <template #default="{ row }">{{ row.receivedCount }}</template>
-          </el-table-column>
-          <el-table-column label="退出" width="130" align="right">
-            <template #default="{ row }">¥{{ yuan(row.refundedAmount) }}</template>
-          </el-table-column>
-          <el-table-column label="笔数" width="90" align="right">
-            <template #default="{ row }">{{ row.refundedCount }}</template>
-          </el-table-column>
-          <el-table-column label="净额" width="140" align="right">
+        <el-table
+          :data="methodRows"
+          :row-class-name="methodRowClass"
+          border
+          size="small"
+          style="width: 100%"
+        >
+          <el-table-column prop="label" label="收款方式" min-width="150" />
+          <el-table-column label="收到" width="150" align="right">
             <template #default="{ row }">
-              <span class="price">¥{{ yuan(row.netAmount) }}</span>
+              <div class="money">¥{{ yuan(row.receivedAmount) }}</div>
+              <div class="money-sub">{{ row.receivedCount }} 笔</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="退出" width="150" align="right">
+            <template #default="{ row }">
+              <div class="money">¥{{ yuan(row.refundedAmount) }}</div>
+              <div class="money-sub">{{ row.refundedCount }} 笔</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="净额" width="170" align="right">
+            <template #default="{ row }">
+              <div class="money net" :class="{ 'money-neg': row.netAmount < 0 }">
+                ¥{{ yuan(row.netAmount) }}
+              </div>
+              <!-- 结账后才有：同一渠道「当时报了多少」与当前值并排，漂移一眼可见 -->
+              <div v-if="row.snapshotNet !== null" class="money-sub">
+                结账 ¥{{ yuan(row.snapshotNet) }}
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="其中待退" width="140" align="right">
+            <template #default="{ row }">
+              <div v-if="row.pendingAmount > 0" class="money money-hold">
+                ¥{{ yuan(row.pendingAmount) }}
+              </div>
+              <div v-else class="muted">—</div>
+              <div v-if="row.pendingCount > 0" class="money-sub">{{ row.pendingCount }} 笔</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="申报≠确认" width="110" align="right">
+            <template #default="{ row }">
+              <span v-if="row.mismatchCount > 0" class="money-warn">{{ row.mismatchCount }} 笔</span>
+              <span v-else class="muted">—</span>
             </template>
           </el-table-column>
         </el-table>
+
+        <!-- 合计自校验：两个数一个来自渠道表、一个来自六桶，独立算出来再比，才算证 -->
+        <div class="check method-check" :class="methodSumOk ? 'check-ok' : 'check-bad'">
+          <template v-if="methodSumOk">
+            渠道合计 ¥{{ yuan(methodSum) }}
+            <span class="check-eq">= 净已收 ¥{{ yuan(netReceived) }}，各口袋加起来与总账一致</span>
+          </template>
+          <template v-else>
+            渠道合计 ¥{{ yuan(methodSum) }} ≠ 净已收 ¥{{ yuan(netReceived) }}，差 ¥{{ yuan(methodSum - netReceived) }}
+            <span class="check-eq">
+              多半是已取消 / 已拒单的单收款状态还停在「已收款」：钱收了没退，六桶不认它，渠道表却收着。
+              去订单列表按状态筛一下。
+            </span>
+          </template>
+        </div>
+
+        <!-- 未记录：不该出现；出现就是有单没记方式，钱对不上任何账单 -->
+        <div v-if="unrecordedRow" class="notice warn method-unrecorded-tip">
+          「未记录」里有 {{ unrecordedRow.receivedCount + unrecordedRow.refundedCount }} 笔，合计
+          ¥{{ yuan(unrecordedRow.netAmount) }}：这些单钱确实动过，但没记是哪个口袋。
+          不并入任何真实渠道，也不猜 —— 请核查后补记（<b>不影响结账</b>，只是这部分的账只能靠人工认）。
+        </div>
+
         <div class="muted snap-tip">
-          「未记录」是 P0-3 之前的历史单：当时没记退款方式，不并入任何真实渠道，
-          也不猜。这批单不参与渠道净额，只出现在这一行。
+          「收到」是钱进这个口袋，「退出」是从这个口袋退出的钱，按<b>退款方式</b>归集、不看原来怎么收：
+          现金收的退到微信，减少的是微信。净额为<b>负</b>说明这个渠道退的比收的多，通常是退款方式记错了。
+          「其中待退」是还在口袋里、但已经答应要还的钱，已经算在净额里 —— 它不是能自由支配的钱。
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -331,6 +386,75 @@ const change = computed(() => daily.value.change || { amount: 0, normalOnly: fal
 const latestVersion = computed(() => (versions.value.length ? versions.value[0].version : 0));
 const isLatest = computed(() => !closed.value || version.value === latestVersion.value);
 const checkDiff = computed(() => current.value.check?.difference || 0);
+
+/* ==================== 渠道汇总（P0-2） ==================== */
+
+const byMethod = computed(() => current.value.byMethod || []);
+
+/** 结账那一刻各渠道的净额；未结账、或旧快照没存 JSON 时是空表 */
+const snapshotNetMap = computed(() => {
+  const map = {};
+  for (const row of daily.value.snapshotByMethod || []) {
+    map[row.method || ''] = row.netAmount;
+  }
+  return map;
+});
+
+/**
+ * 渠道表的数据行 + 表底合计行。
+ *
+ * <p>合计行直接放进 data，没用 el-table 的 show-summary：合计那格还要带「结账时」的
+ * 对比与标黄，summary-method 只能给纯文本，做不到一个格子里两行字。
+ */
+const methodRows = computed(() => {
+  const rows = byMethod.value.map((row) => {
+    const key = row.method || '';
+    return {
+      ...row,
+      // null 而不是 0：「当时是 0」与「当时没这个渠道」在账上是两件事
+      snapshotNet: key in snapshotNetMap.value ? snapshotNetMap.value[key] : null,
+    };
+  });
+  if (rows.length === 0) {
+    return rows;
+  }
+  const zero = {
+    receivedAmount: 0, receivedCount: 0, refundedAmount: 0, refundedCount: 0,
+    netAmount: 0, pendingAmount: 0, pendingCount: 0, mismatchCount: 0,
+  };
+  const total = rows.reduce((acc, row) => ({
+    receivedAmount: acc.receivedAmount + row.receivedAmount,
+    receivedCount: acc.receivedCount + row.receivedCount,
+    refundedAmount: acc.refundedAmount + row.refundedAmount,
+    refundedCount: acc.refundedCount + row.refundedCount,
+    netAmount: acc.netAmount + row.netAmount,
+    pendingAmount: acc.pendingAmount + row.pendingAmount,
+    pendingCount: acc.pendingCount + row.pendingCount,
+    mismatchCount: acc.mismatchCount + row.mismatchCount,
+  }), { ...zero });
+  return [...rows, { method: '', label: '合计', ...total, snapshotNet: null, isTotal: true }];
+});
+
+/** 渠道净额合计（不含合计行）：必须等于 netReceived，否则这张表自己就是错的 */
+const methodSum = computed(() => byMethod.value.reduce((sum, row) => sum + row.netAmount, 0));
+const netReceived = computed(() => current.value.check?.netReceived || 0);
+const methodSumOk = computed(() => methodSum.value === netReceived.value);
+
+/** 「未记录」行：只有真有钱落进去才算数，空行不提示 */
+const unrecordedRow = computed(() => {
+  const row = byMethod.value.find((item) => !item.method);
+  if (!row) {
+    return null;
+  }
+  return row.receivedCount + row.refundedCount > 0 ? row : null;
+});
+
+function methodRowClass({ row }) {
+  if (row.isTotal) {
+    return 'method-total';
+  }
+  return row.method ? '' : 'method-unrecorded';
+}
 
 /**
  * 最晚能结到哪一天，由**服务端**给（`daily.latestCloseable`）。
@@ -816,6 +940,60 @@ onMounted(() => {
 .snap-tip {
   font-size: 12px;
   margin: 8px 0;
+  line-height: 1.6;
+}
+
+/* ===== 渠道汇总（P0-2） ===== */
+
+/* 金额与笔数共用一格：格子里两行比多两列好读，也不至于把表挤到横向滚动 */
+.money {
+  font-variant-numeric: tabular-nums;
+}
+
+.money-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #9aa1ab;
+}
+
+/* 净额是主数字，加粗；负数（退的比收的多）才是真需要看一眼的信号 */
+.net {
+  font-weight: 600;
+}
+
+.money-neg {
+  color: #c45656;
+}
+
+/* 待退：钱还在口袋里，但已经许出去了 —— 用琥珀色，不当错误也不当正常 */
+.money-hold {
+  color: #b88230;
+}
+
+.money-warn {
+  color: #c45656;
+  font-weight: 600;
+}
+
+.method-check {
+  margin: 12px 0 0;
+}
+
+/* 合计行与未记录行：行是 el-table 渲染的，得用 :deep 才够得着 */
+:deep(.method-total) {
+  font-weight: 600;
+}
+
+:deep(.method-total td) {
+  background: #fafbfc;
+}
+
+:deep(.method-unrecorded) td {
+  background: #fffdf5;
+}
+
+.method-unrecorded-tip {
+  margin: 12px 0 0;
   line-height: 1.6;
 }
 

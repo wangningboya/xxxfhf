@@ -19,35 +19,44 @@ import org.springframework.stereotype.Component;
  * 后台会重新生成一模一样的码；唯一代价是那一张标签先走一次无码降级布局
  * （自取单放大取餐码，配送单右栏只剩份数），下一张就有码了。
  *
- * <p>失败只在任务内兜住：抛出去会让调度线程静默停止后续触发，
- * 表现是「任务只跑了一次就再也不跑了」。
+ * <p>P2 级：失败最坏是磁盘增长，只标黄。
  */
 @Component
 @ConditionalOnProperty(prefix = "app.schedule", name = "enabled", havingValue = "true", matchIfMissing = true)
-public class QrCleanupTask {
+public class QrCleanupTask implements ScheduledTask {
 
     private static final Logger log = LoggerFactory.getLogger(QrCleanupTask.class);
 
     private final QrCodeService qrCodeService;
     private final AppProperties props;
+    private final TaskRunRecorder recorder;
 
-    public QrCleanupTask(QrCodeService qrCodeService, AppProperties props) {
+    public QrCleanupTask(QrCodeService qrCodeService, AppProperties props,
+                         TaskRunRecorder recorder) {
         this.qrCodeService = qrCodeService;
         this.props = props;
+        this.recorder = recorder;
+    }
+
+    @Override
+    public TaskDef def() {
+        return TaskDef.QR_CLEANUP;
     }
 
     /** 默认每天 03:40，错开 03:30 的站内消息清理，业务低谷；cron 走配置，便于临时调整而不用发版。 */
     @Scheduled(cron = "${app.schedule.qr-cleanup-cron:0 40 3 * * *}")
     public void cleanup() {
+        recorder.run(def(), TriggerType.SCHEDULE, 0L, this::execute);
+    }
+
+    @Override
+    public int execute() {
         int keepDays = props.getQr().getKeepDays();
-        try {
-            FileStorageService.CleanResult result = qrCodeService.cleanup(keepDays);
-            // 每天都记一条：删了 0 张也是信息，能证明任务还在跑
-            log.info("小程序码清理：删除 {} 张（保留 {} 天），剩余 {} 张 / {} KB",
-                    result.deleted(), keepDays, result.remaining(),
-                    Math.round(result.remainingBytes() / 1024.0));
-        } catch (Exception ex) {
-            log.error("小程序码清理任务执行失败", ex);
-        }
+        FileStorageService.CleanResult result = qrCodeService.cleanup(keepDays);
+        // 每天都记一条：删了 0 张也是信息，能证明任务还在跑
+        log.info("小程序码清理：删除 {} 张（保留 {} 天），剩余 {} 张 / {} KB",
+                result.deleted(), keepDays, result.remaining(),
+                Math.round(result.remainingBytes() / 1024.0));
+        return result.deleted();
     }
 }

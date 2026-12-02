@@ -189,7 +189,12 @@ class FinanceControllerCloseTest {
     @Test
     @DisplayName("结未来的账：拒绝——那一批还没送出去")
     void rejectsFuture() {
-        assertThatThrownBy(() -> controller.close(req(LocalDate.now().plusDays(1), null)))
+        // 这条自己声明边界就是「今天」，不再吃 setUp 的默认桩：
+        // 否则实现若把边界写死成 now() / 明天，这条依然会绿，等于没测到边界。
+        LocalDate today = LocalDate.now();
+        when(snapshotService.latestCloseable()).thenReturn(today);
+
+        assertThatThrownBy(() -> controller.close(req(today.plusDays(1), null)))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("这一批还没送出去");
         // 日期校验在查版本之前：连库都不该碰
@@ -248,7 +253,7 @@ class FinanceControllerCloseTest {
         FinanceSnapshotService.DailyDetail view =
                 new FinanceSnapshotService.DailyDetail(yesterday, true, snapshot(1),
                         null, null, java.util.List.of(), java.util.List.of(), java.util.List.of(),
-                        LocalDate.now());
+                        LocalDate.now(), java.util.List.of());
         when(snapshotService.detail(yesterday, null)).thenReturn(view);
 
         var response = controller.close(req(yesterday, null));

@@ -60,7 +60,9 @@ public class RoleService {
             new PermissionItem(Perms.CONFIG_MANAGE, "系统配置", "截单时间、配送费、店铺信息", false),
             new PermissionItem(Perms.ROLE_MANAGE, "角色权限", "角色与权限分配", false),
             new PermissionItem(Perms.DICT_MANAGE, "数据字典", "状态与类型的显示名、颜色、排序维护", false),
-            new PermissionItem(Perms.AUDIT_VIEW, "操作记录", "查看谁在什么时候改了哪条数据（只读）", true)
+            new PermissionItem(Perms.AUDIT_VIEW, "操作记录", "查看谁在什么时候改了哪条数据（只读）", true),
+            new PermissionItem(Perms.TASK_VIEW, "任务与健康",
+                    "查看定时任务的执行记录与健康状态，可手动触发一次（失败时能当场补跑）", false)
     );
 
     private static final Set<String> VALID = new HashSet<>(List.of(Perms.ALL));

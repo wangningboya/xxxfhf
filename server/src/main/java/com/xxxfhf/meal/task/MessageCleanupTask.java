@@ -20,11 +20,15 @@ import org.springframework.stereotype.Component;
  * 持有行锁与 undolog，把正常读写拖慢。
  *
  * <p>异常必须在任务内兜住：抛出去会让调度线程静默停止后续触发，
- * 表现是「任务只跑了一次就再也不跑了」。
+ * 表现是「任务只跑了一次就再也不跑了」—— 现在改由 {@link TaskRunRecorder} 统一兜。
+ *
+ * <p>P0-4 起同一批清理任务执行记录：成功 30 天、失败 180 天。
+ * 为什么挂在**这个**任务里而不是新增一个：它本来就是「删旧数据」，
+ * 同频同性质；任务数从 6 变 8，监控本身反而更难维护。
  */
 @Component
 @ConditionalOnProperty(prefix = "app.schedule", name = "enabled", havingValue = "true", matchIfMissing = true)
-public class MessageCleanupTask {
+public class MessageCleanupTask implements ScheduledTask {
 
     private static final Logger log = LoggerFactory.getLogger(MessageCleanupTask.class);
 
@@ -33,22 +37,37 @@ public class MessageCleanupTask {
     /** 每批删除条数 */
     private static final int BATCH_SIZE = 1000;
 
-    private final MessageService messageService;
+    /** 任务执行记录：成功留 30 天（证明跑过即可），失败留 180 天（排查账不对时才是线索） */
+    private static final int RUN_LOG_SUCCESS_DAYS = 30;
+    private static final int RUN_LOG_FAIL_DAYS = 180;
 
-    public MessageCleanupTask(MessageService messageService) {
+    private final MessageService messageService;
+    private final TaskRunRecorder recorder;
+
+    public MessageCleanupTask(MessageService messageService, TaskRunRecorder recorder) {
         this.messageService = messageService;
+        this.recorder = recorder;
+    }
+
+    @Override
+    public TaskDef def() {
+        return TaskDef.MESSAGE_CLEANUP;
     }
 
     /** 默认每天 03:30，业务低谷；cron 走配置，便于临时调整而不用发版。 */
     @Scheduled(cron = "${app.schedule.message-cleanup-cron}")
     public void cleanup() {
-        try {
-            int deleted = messageService.cleanup(KEEP_DAYS, BATCH_SIZE);
-            if (deleted > 0) {
-                log.info("站内消息清理：删除 {} 条（早于 {} 天前）", deleted, KEEP_DAYS);
-            }
-        } catch (Exception ex) {
-            log.error("站内消息清理任务执行失败", ex);
+        recorder.run(def(), TriggerType.SCHEDULE, 0L, this::execute);
+    }
+
+    @Override
+    public int execute() {
+        int deleted = messageService.cleanup(KEEP_DAYS, BATCH_SIZE);
+        if (deleted > 0) {
+            log.info("站内消息清理：删除 {} 条（早于 {} 天前）", deleted, KEEP_DAYS);
         }
+        // 同批清任务执行记录（P0-4）：两者都是「删旧数据」，同频同性质
+        recorder.purge(RUN_LOG_SUCCESS_DAYS, RUN_LOG_FAIL_DAYS);
+        return deleted;
     }
 }

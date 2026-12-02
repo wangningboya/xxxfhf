@@ -92,6 +92,13 @@ const routes = [
         meta: { title: '退款台账', perms: ['order.payment', 'order.view'] },
       },
       {
+        // 任务与健康（P0-4）：定时任务此前全部静默运行，失败只在 logs/ 里留一行文本。
+        // 放在「系统设置」而不是「数据与对账」：它是运维视角，不是某一天的账
+        path: 'task',
+        component: () => import('../views/system/TaskHealth.vue'),
+        meta: { title: '任务与健康', perm: 'task.view' },
+      },
+      {
         path: 'role',
         component: () => import('../views/role/RoleList.vue'),
         meta: { title: '角色权限', perm: 'role.manage' },

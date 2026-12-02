@@ -577,6 +577,104 @@ class FinanceSnapshotServiceTest {
         assertThat(view.snapshot().getVersion()).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("结账那刻的渠道数从 summary_json 取回：账回头看得见「当时微信多少」")
+    void snapshotByMethodParsedFromJson() {
+        FinanceDailySnapshot row = snapshotOf(1, 100000);
+        row.setSummaryJson("""
+                {"serveDate":"2026-11-28",
+                 "receivable":{"amount":124000,"count":2},
+                 "paid":{"amount":100000,"count":2},
+                 "unpaid":{"amount":0,"count":0},
+                 "claimed":{"amount":0,"count":0},
+                 "refunding":{"amount":0,"count":0},
+                 "refunded":{"amount":0,"count":0},
+                 "orderCount":2,
+                 "check":{"netReceivable":124000,"netReceived":100000,"difference":0,"rows":[]},
+                 "byMethod":[{"method":"cash","label":"现金","receivedAmount":100000,
+                   "receivedCount":2,"refundedAmount":0,"refundedCount":0,
+                   "pendingAmount":0,"pendingCount":0,"mismatchCount":0,"netAmount":100000}]}
+                """);
+        when(snapshotMapper.selectOne(any())).thenReturn(row);
+        when(financeService.summary(DAY)).thenReturn(balancedDay(100000));
+        when(snapshotMapper.selectList(any())).thenReturn(List.of());
+        when(adjustMapper.selectList(any())).thenReturn(List.of());
+        when(snapshotOrderMapper.selectList(any())).thenReturn(List.of());
+
+        FinanceSnapshotService.DailyDetail view = service.detail(DAY, 1);
+
+        assertThat(view.snapshotByMethod()).hasSize(1);
+        assertThat(view.snapshotByMethod().get(0).method()).isEqualTo("cash");
+        assertThat(view.snapshotByMethod().get(0).netAmount()).isEqualTo(100000);
+    }
+
+    @Test
+    @DisplayName("旧快照没存 JSON、或 JSON 坏了：渠道结账值为空表，不是一堆 0")
+    void snapshotByMethodEmptyWhenJsonMissingOrBroken() {
+        FinanceDailySnapshot broken = snapshotOf(1, 100000);
+        broken.setSummaryJson("{不是合法 JSON");
+        when(snapshotMapper.selectOne(any())).thenReturn(broken);
+        when(financeService.summary(DAY)).thenReturn(balancedDay(100000));
+        when(snapshotMapper.selectList(any())).thenReturn(List.of());
+        when(adjustMapper.selectList(any())).thenReturn(List.of());
+        when(snapshotOrderMapper.selectList(any())).thenReturn(List.of());
+
+        FinanceSnapshotService.DailyDetail view = service.detail(DAY, 1);
+
+        // 空表 = 「不知道」，前端据此不显示结账值；0 会让会计以为那天某渠道真的一分没收
+        assertThat(view.snapshotByMethod()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("旧快照没存 summary_json：渠道结账值为空表，不是一行 0")
+    void snapshotByMethodEmptyWhenJsonAbsent() {
+        FinanceDailySnapshot legacy = snapshotOf(1, 100000);
+        // 渠道汇总上线前结的账，只有六桶字段，没有 JSON
+        legacy.setSummaryJson(null);
+        when(snapshotMapper.selectOne(any())).thenReturn(legacy);
+        when(financeService.summary(DAY)).thenReturn(balancedDay(100000));
+        when(snapshotMapper.selectList(any())).thenReturn(List.of());
+        when(adjustMapper.selectList(any())).thenReturn(List.of());
+        when(snapshotOrderMapper.selectList(any())).thenReturn(List.of());
+
+        FinanceSnapshotService.DailyDetail view = service.detail(DAY, 1);
+
+        assertThat(view.snapshotByMethod()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("「结账 ¥X」要带回待退与差异笔数：只回金额的话，结账那天许出去多少就看不见了")
+    void snapshotByMethodKeepsPendingAndMismatch() {
+        FinanceDailySnapshot row = snapshotOf(1, 80000);
+        row.setSummaryJson("""
+                {"serveDate":"2026-11-28",
+                 "receivable":{"amount":124000,"count":3},
+                 "paid":{"amount":80000,"count":1},
+                 "unpaid":{"amount":0,"count":0},
+                 "claimed":{"amount":0,"count":0},
+                 "refunding":{"amount":20000,"count":1},
+                 "refunded":{"amount":24000,"count":1},
+                 "orderCount":3,
+                 "check":{"netReceivable":100000,"netReceived":80000,"difference":0,"rows":[]},
+                 "byMethod":[{"method":"wechat","label":"微信","receivedAmount":120000,
+                   "receivedCount":3,"refundedAmount":24000,"refundedCount":1,
+                   "pendingAmount":20000,"pendingCount":1,"mismatchCount":1,"netAmount":96000}]}
+                """);
+        when(snapshotMapper.selectOne(any())).thenReturn(row);
+        when(financeService.summary(DAY)).thenReturn(balancedDay(80000));
+        when(snapshotMapper.selectList(any())).thenReturn(List.of());
+        when(adjustMapper.selectList(any())).thenReturn(List.of());
+        when(snapshotOrderMapper.selectList(any())).thenReturn(List.of());
+
+        FinanceSnapshotService.DailyDetail view = service.detail(DAY, 1);
+
+        FinanceService.MethodSummary wechat = view.snapshotByMethod().get(0);
+        assertThat(wechat.pendingAmount()).isEqualTo(20000);
+        assertThat(wechat.pendingCount()).isEqualTo(1);
+        assertThat(wechat.mismatchCount()).isEqualTo(1);
+        assertThat(wechat.netAmount()).isEqualTo(96000);
+    }
+
     private void stubClosedDay(int snapshotNetReceived,
                                FinanceService.FinanceSummary current,
                                List<FinanceSnapshotAdjust> adjusts,

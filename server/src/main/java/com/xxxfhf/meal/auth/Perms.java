@@ -48,6 +48,14 @@ public final class Perms {
     public static final String DICT_MANAGE = "dict.manage";
     /** 查看操作记录（谁在什么时候改了哪条数据） */
     public static final String AUDIT_VIEW = "audit.view";
+    /**
+     * 查看定时任务健康、执行记录，并手动触发一次（P0-4）。
+     *
+     * 为什么不复用 audit.view：两者的读者不同。「操作记录」是业务视角（谁改了哪条数据），
+     * 「任务与健康」是运维视角（系统自己有没有在干活）。混在一起后，将来想把系统状态
+     * 单独授给店长（而不让他看客户资料变更）就拆不开了。
+     */
+    public static final String TASK_VIEW = "task.view";
 
     /** 内置「商家」角色的全部权限。 */
     public static final String[] ALL = {
@@ -58,6 +66,6 @@ public final class Perms {
             PREP_VIEW, PREP_EXPORT,
             ORDER_PAYMENT, FINANCE_VIEW,
             CONFIG_MANAGE, ROLE_MANAGE, DICT_MANAGE,
-            AUDIT_VIEW
+            AUDIT_VIEW, TASK_VIEW
     };
 }

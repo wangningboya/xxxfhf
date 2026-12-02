@@ -58,3 +58,39 @@ body {
   display: flex;
   justify-content: flex-end;
 }
+
+/*
+ * 悬停说明（按钮作用）：一句话讲清「这个按钮在替谁记账」。
+ * 不限制宽度会拉成一条几百 px 的长条，跟着鼠标走反而看不全，所以要限宽换行；
+ * 用 popper-class 而不是组件内 scoped 样式 —— tooltip 弹层被 teleport 到 body，
+ * scoped 选择器带着 data-v 属性，够不着它。
+ */
+.el-popper.tip-wide {
+  max-width: 280px;
+  line-height: 1.6;
+  white-space: normal;
+  word-break: break-word;
+}
+
+/*
+ * 按钮旁的「?」帮助点：把「这个按钮在替谁记账」这类解释从按钮悬停里挪出来。
+ * 按钮是拿来点的，悬停只该给一点点提示；想让说明随时可查，就立在旁边。
+ */
+.help-dot {
+  margin-left: 6px;
+  font-size: 15px;
+  color: var(--el-text-color-placeholder);
+  cursor: help;
+  /* 表格里是行内流，抽屉按钮区是 flex：两种容器都要跟文字中线对齐 */
+  vertical-align: middle;
+  align-self: center;
+}
+
+.help-dot:hover {
+  color: var(--el-color-primary);
+}
+
+/* 帮助弹层里的多段说明，段间留一口气 */
+.tip-line + .tip-line {
+  margin-top: 6px;
+}

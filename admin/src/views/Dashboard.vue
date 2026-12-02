@@ -53,12 +53,30 @@
         <div class="card-desc">为 0 说明这天还没发菜单</div>
       </div>
     </div>
+
+    <!--
+      系统状态（P0-4）：单列在底部，不占上面那些数字的位置。
+      上面是「要我去做的事」，这条是「系统自己有没有在做事」—— 混在一起会让人
+      把「定时任务挂了」当成又一件待办。
+    -->
+    <div
+      class="sys-line"
+      :class="'sys-' + (data.taskHealth?.overall || 'ok')"
+      @click="router.push('/task')"
+    >
+      <span class="sys-dot" />
+      <span class="sys-text">{{ data.taskHealth?.message || '定时任务状态读取中…' }}</span>
+      <span class="sys-link">查看</span>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import http from '../api';
+
+const router = useRouter();
 
 const loading = ref(false);
 const data = ref({});
@@ -215,5 +233,57 @@ onMounted(load);
   margin-top: 4px;
   font-size: 12px;
   color: #909399;
+}
+
+/* 系统状态：正常时几乎不占注意力，异常时整条变红 */
+.sys-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #606266;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.sys-line:hover {
+  border-color: #c0c4cc;
+}
+
+.sys-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #52c41a;
+  flex: none;
+}
+
+.sys-link {
+  margin-left: auto;
+  color: #ff9f1c;
+}
+
+.sys-warn {
+  border-color: #ffe58f;
+  background: #fffbe6;
+  color: #b88230;
+}
+
+.sys-warn .sys-dot {
+  background: #faad14;
+}
+
+.sys-fail {
+  border-color: #ffa39e;
+  background: #fff1f0;
+  color: #c45656;
+}
+
+.sys-fail .sys-dot {
+  background: #f5222d;
 }
 </style>

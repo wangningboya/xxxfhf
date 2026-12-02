@@ -124,6 +124,7 @@ const MENU_GROUPS = [
       { path: '/dict', title: '数据字典', perm: 'dict.manage' },
       { path: '/config', title: '系统配置', perm: 'config.manage' },
       { path: '/audit', title: '操作记录', perm: 'audit.view' },
+      { path: '/task', title: '任务与健康', perm: 'task.view' },
     ],
   },
 ];
