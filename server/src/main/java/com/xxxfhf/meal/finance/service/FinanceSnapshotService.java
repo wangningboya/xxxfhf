@@ -24,7 +24,9 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -270,6 +272,34 @@ public class FinanceSnapshotService {
                 .eq(FinanceDailySnapshot::getServeDate, serveDate)
                 .orderByDesc(FinanceDailySnapshot::getVersion)
                 .last("LIMIT 1"));
+    }
+
+    /**
+     * 区间内每个已结账日的**最终版本**，供经营分析取结账值。
+     *
+     * <p>金额与订单数直接读快照列（{@code check_net_received} / {@code order_count}）：
+     * 这两列就是 {@code summary_json} 里同一份数的投影，与对账页逐位相等，
+     * 却不必为每天解析一次 JSON —— 解析是这一层唯一会失败的环节，能省就省。
+     *
+     * <p>一日多版（重结）时取 {@code version} 最大的那版：新版才是「现在认定的账」。
+     * 按升序遍历后写 Map，后写覆盖先写，不需要额外比较。
+     *
+     * @return serveDate → 该日最终快照；区间内未结账的日子不在 Map 里
+     */
+    public Map<LocalDate, FinanceDailySnapshot> latestInRange(LocalDate from, LocalDate to) {
+        if (from == null || to == null || from.isAfter(to)) {
+            return Map.of();
+        }
+        List<FinanceDailySnapshot> rows = snapshotMapper.selectList(
+                Wrappers.<FinanceDailySnapshot>lambdaQuery()
+                        .between(FinanceDailySnapshot::getServeDate, from, to)
+                        .orderByAsc(FinanceDailySnapshot::getServeDate)
+                        .orderByAsc(FinanceDailySnapshot::getVersion));
+        Map<LocalDate, FinanceDailySnapshot> latest = new LinkedHashMap<>();
+        for (FinanceDailySnapshot row : rows) {
+            latest.put(row.getServeDate(), row);
+        }
+        return latest;
     }
 
     /** 版本列表，倒序（最新在前），供页面顶部下拉 */

@@ -12,6 +12,10 @@
           <span>{{ DASHBOARD.title }}</span>
         </el-menu-item>
 
+        <el-menu-item v-if="showAnalysis" :index="ANALYSIS.path">
+          <span>{{ ANALYSIS.title }}</span>
+        </el-menu-item>
+
         <template v-for="group in visibleGroups" :key="group.key">
           <!-- 组里只剩一项直接平铺：点开一次只为点一个链接，多这一层是负担 -->
           <el-menu-item v-if="group.items.length === 1" :index="group.items[0].path">
@@ -68,6 +72,16 @@ const DASHBOARD = {
   path: '/dashboard',
   title: '工作台',
   perms: ['order.view', 'order.accept', 'user.audit'],
+};
+
+/**
+ * 经营分析与工作台一样单独摆在组外：它是每天开店、打烊各看一次的地方，
+ * 不是「数据与对账」下面的某一次核对。放进组里，动作性质就混了。
+ */
+const ANALYSIS = {
+  path: '/analysis',
+  title: '经营分析',
+  perm: 'finance.view',
 };
 
 /**
@@ -134,6 +148,7 @@ function canSee(item) {
 }
 
 const showDashboard = computed(() => canSee(DASHBOARD));
+const showAnalysis = computed(() => canSee(ANALYSIS));
 
 const visibleGroups = computed(() =>
   MENU_GROUPS.map((group) => ({ ...group, items: group.items.filter(canSee) })).filter(

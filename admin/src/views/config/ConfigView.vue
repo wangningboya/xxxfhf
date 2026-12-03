@@ -66,6 +66,13 @@
         <el-input-number v-model="deliveryFeeYuan" :min="0" :precision="2" :step="1" />
         <span class="muted">0 表示免配送费</span>
       </el-form-item>
+      <el-form-item label="每份包装成本">
+        <el-input-number v-model="packageCostYuan" :min="0" :max="20" :precision="2" :step="0.1" />
+        <span class="muted">元/份。餐盒与打包袋，只在算毛利时扣掉，<b>不向用户收费</b></span>
+        <div class="muted">
+          填 0 表示不核算包装。这一项会影响盒饭毛利率，改完刷新「盒饭管理」即可看到。
+        </div>
+      </el-form-item>
 
       <el-divider content-position="left">业务限制</el-divider>
       <el-form-item label="一单最多几种盒饭">
@@ -163,6 +170,8 @@ const form = ref({
 const cutoff = ref('21:00');
 const slotsText = ref('');
 const deliveryFeeYuan = ref(0);
+// 包装成本也是「分」存储，这里按元编辑；默认 0.8 元与 ConfigKey.PACKAGE_COST_DEFAULT 一致
+const packageCostYuan = ref(0.8);
 const groupIdsText = ref('');
 const templatesText = ref('{}');
 
@@ -195,6 +204,8 @@ function load() {
       };
       cutoff.value = data.cutoffTime || '21:00';
       deliveryFeeYuan.value = Number(data.deliveryFee || 0) / 100;
+      // 0 是合法值（不核算包装），所以用 ?? 而不是 ||，只有缺键才回落到 80 分
+      packageCostYuan.value = Number(data.packageCost ?? 80) / 100;
       try {
         const slots = JSON.parse(data.pickupSlots || '[]');
         slotsText.value = Array.isArray(slots) ? slots.join('\n') : '';
@@ -275,6 +286,7 @@ function onSave() {
     cutoffTime: cutoff.value || '21:00',
     pickupSlots: JSON.stringify(slots),
     deliveryFee: String(Math.round(Number(deliveryFeeYuan.value || 0) * 100)),
+    packageCost: String(Math.round(Number(packageCostYuan.value || 0) * 100)),
     prepayReleaseMinutes: String(form.value.prepayReleaseMinutes || 30),
     cancelRequestTimeoutHours: String(form.value.cancelRequestTimeoutHours || 0),
     // 业务限制：后端要求 1~上限 的整数，这里统一转字符串；el-input-number 清空时给 null，回落默认值

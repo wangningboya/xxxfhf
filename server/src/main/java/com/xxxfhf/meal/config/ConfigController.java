@@ -59,6 +59,13 @@ public class ConfigController {
     private static final int CEIL_INVITE_HOURS = ConfigKey.INVITE_MAX_EXPIRE_HOURS_DEFAULT;
     /** 「结账最晚可到」的上限：够测试就行，再多只是给误操作留空间 */
     private static final int CEIL_CLOSE_AHEAD_DAYS = ConfigKey.FINANCE_CLOSE_AHEAD_DAYS_MAX;
+    /**
+     * 每份包装成本上限 20 元。
+     *
+     * <p>不是市场价约束，是防手滑：这一项参与毛利计算，填成 800（元）会让所有盒饭毛利
+     * 变成大幅亏损，而页面上不会有任何报错。上限给了，下限是 0（0 = 不核算包装）。
+     */
+    private static final int CEIL_PACKAGE_COST = 2000;
 
     /** 截单时间：兼容「9:00」这种不补零的写法，与 ServeDateClock 的兼容口径一致 */
     private static final Pattern CUTOFF_PATTERN = Pattern.compile("^(\\d{1,2}):(\\d{2})$");
@@ -116,6 +123,7 @@ public class ConfigController {
         validateCutoffTime(values.get(ConfigKey.CUTOFF_TIME));
         validatePickupSlots(values.get(ConfigKey.PICKUP_SLOTS));
         requireNonNegativeInt("配送费", values.get(ConfigKey.DELIVERY_FEE));
+        requireRange("每份包装成本", values.get(ConfigKey.PACKAGE_COST), 0, CEIL_PACKAGE_COST);
         requireNonNegativeInt("未付款释放分钟数", values.get(ConfigKey.PREPAY_RELEASE_MINUTES));
         requireNonNegativeInt("取消申请超时小时数", values.get(ConfigKey.CANCEL_REQUEST_TIMEOUT_HOURS));
         // 业务限制项：下限固定 1。0 不是「关闭限制」而是「谁都下不了单」，

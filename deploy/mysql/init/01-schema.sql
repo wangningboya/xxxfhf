@@ -98,17 +98,46 @@ CREATE TABLE IF NOT EXISTS `address` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='收货地址';
 
 -- -----------------------------------------------------------------------------
--- 4. 菜品 dish（原料层，无价格、不配图——照片只属于盒饭封面）
+-- 4. 菜品 dish（原料层，无售价、不配图——照片只属于盒饭封面）
+--    成本只记在这里：盒饭成本 = Σ(本表 cost_price × 组成份数) + 每份包装成本，
+--    是算出来的、不落库。同一道菜被多个盒饭共用时只有一个成本，改一次全都跟着变。
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `dish` (
     `id`          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
     `name`        VARCHAR(64)  NOT NULL COMMENT '菜名',
     `category_code` VARCHAR(64)         DEFAULT NULL COMMENT '原料分类存值，见字典 dish_category',
+    `cost_price`  INT                   DEFAULT NULL COMMENT '单份原料成本（分）；NULL = 未录入，参与毛利计算时按「缺成本」处理，不按 0',
     `status`      VARCHAR(16)  NOT NULL DEFAULT 'enabled' COMMENT 'enabled/disabled',
     `sort`        INT          NOT NULL DEFAULT 0 COMMENT '排序',
     PRIMARY KEY (`id`),
     KEY `idx_dish_status_sort` (`status`, `sort`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='菜品（原料）';
+
+-- -----------------------------------------------------------------------------
+-- 4.1 菜品成本版本 dish_cost_history（P1-2）
+--
+-- 每道菜的成本每变一次追加一行，`dish.cost_price` 只是「当前价」的投影缓存。
+-- 算某供餐日的毛利时取 `effective_from <= 该日` 里 (effective_from DESC, id DESC)
+-- 的第一条 —— 于是改价不动历史，补录又能把过去补齐。
+--
+-- 三个刻意的设计：
+--   1. **没有唯一键**：同一生效日改两次就是两行，纠错取最新那版，旧值留痕可查；
+--      upsert 覆盖会把「11-20 那天的价为什么变过」永久抹掉。
+--   2. **effective_from 是供餐日（DATE），不是修改时刻**：毛利按 serve_date 归属，
+--      用日期做分界才不会「同一天一半旧价一半新价」，也没有时区差 8 小时的坑。
+--   3. `cost_price` 允许 NULL：表示「从这天起未录」，与 0（真的不要钱）是两件事。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `dish_cost_history` (
+    `id`             BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `dish_id`        BIGINT      NOT NULL COMMENT '菜品主键',
+    `cost_price`     INT                  DEFAULT NULL COMMENT '该生效日起的单份成本（分）；NULL = 从这天起标为未录',
+    `effective_from` DATE        NOT NULL COMMENT '生效的供餐日，不是修改时间',
+    `operator_id`    BIGINT      NOT NULL DEFAULT 0 COMMENT '操作人；0 = 系统（建库基线 / 定时任务）',
+    `reason`         VARCHAR(200)         DEFAULT NULL COMMENT '补录 / 纠错时必填，日常改价为空',
+    `created_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '写入时刻，仅用于追溯',
+    PRIMARY KEY (`id`),
+    KEY `idx_dish_effective` (`dish_id`, `effective_from`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='菜品成本版本（毛利按供餐日取价）';
 
 -- -----------------------------------------------------------------------------
 -- 5. 盒饭 combo（售卖层，整份定价）

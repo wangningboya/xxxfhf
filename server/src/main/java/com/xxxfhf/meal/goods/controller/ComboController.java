@@ -34,16 +34,17 @@ public class ComboController {
 
     @GetMapping("/list")
     @RequirePerm(Perms.COMBO_MANAGE)
-    public ApiResponse<List<Combo>> list(@RequestParam(required = false) String keyword,
-                                         @RequestParam(required = false) String status,
-                                         @RequestParam(required = false) String categoryCode) {
-        return ApiResponse.ok(comboService.list(keyword, status, categoryCode));
+    public ApiResponse<List<ComboService.ComboAdminView>> list(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String categoryCode) {
+        return ApiResponse.ok(comboService.listForAdmin(keyword, status, categoryCode));
     }
 
     @GetMapping("/detail")
     @RequirePerm(Perms.COMBO_MANAGE)
-    public ApiResponse<Combo> detail(@RequestParam Long comboId) {
-        return ApiResponse.ok(comboService.detail(comboId));
+    public ApiResponse<ComboService.ComboAdminView> detail(@RequestParam Long comboId) {
+        return ApiResponse.ok(comboService.detailForAdmin(comboId));
     }
 
     @PostMapping("/save")

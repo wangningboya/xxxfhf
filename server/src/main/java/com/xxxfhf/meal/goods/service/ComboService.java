@@ -97,6 +97,17 @@ public class ComboService {
                 .orderByAsc(Combo::getName));
     }
 
+    /**
+     * 商家端列表：在盒饭本体之外多带成本与毛利。
+     *
+     * <p>成本**不进 {@link Combo} 实体**，而是包一层 {@link ComboAdminView}：同一个实体
+     * 也走用户端点餐接口，字段挂在实体上就迟早会漏出去——成本是商家的底牌，
+     * 不能让小程序改一行代码就读到。
+     */
+    public List<ComboAdminView> listForAdmin(String keyword, String status, String categoryCode) {
+        return withCost(list(keyword, status, categoryCode));
+    }
+
     /** 上架中的盒饭（用户端「全部菜单」用）。下架即彻底隐藏。 */
     public List<Combo> listOnSale() {
         return comboMapper.selectList(Wrappers.<Combo>lambdaQuery()
@@ -112,6 +123,89 @@ public class ComboService {
 
     public Combo detail(Long id) {
         return require(id);
+    }
+
+    /** 商家端详情：编辑弹框要回填成本，所以同样带毛利。 */
+    public ComboAdminView detailForAdmin(Long id) {
+        return withCost(List.of(require(id))).get(0);
+    }
+
+    /* ---------------- 成本与毛利 ---------------- */
+
+    /**
+     * 批量算成本。**一次把涉及到的菜品全查回来**，不在循环里逐份盒饭查：
+     * 列表页 20 个盒饭会退化成 20 次查询。
+     */
+    private List<ComboAdminView> withCost(List<Combo> combos) {
+        Map<Long, Integer> unitCostByDish = dishCosts(combos);
+        int packageCost = configService.getInt(ConfigKey.PACKAGE_COST, ConfigKey.PACKAGE_COST_DEFAULT);
+        List<ComboAdminView> result = new ArrayList<>(combos.size());
+        for (Combo combo : combos) {
+            result.add(new ComboAdminView(combo.getId(), combo.getName(), combo.getCover(),
+                    combo.getDesc(), combo.getPrice(), combo.getDishes(), combo.getSpecGroupIds(),
+                    combo.getStatus(), combo.getCategoryCode(), combo.getSort(),
+                    costOf(combo, unitCostByDish, packageCost)));
+        }
+        return result;
+    }
+
+    private Map<Long, Integer> dishCosts(List<Combo> combos) {
+        Set<Long> dishIds = new HashSet<>();
+        for (Combo combo : combos) {
+            if (combo.getDishes() == null) {
+                continue;
+            }
+            for (ComboDish dish : combo.getDishes()) {
+                if (dish.dishId() != null) {
+                    dishIds.add(dish.dishId());
+                }
+            }
+        }
+        Map<Long, Integer> costs = new HashMap<>();
+        if (dishIds.isEmpty()) {
+            return costs;
+        }
+        // selectBatchIds 不走逻辑删除，菜品被物理删除后这里查不到 —— 查不到就是「不知道成本」，
+        // 由 costOf 归入缺失名单，绝不按 0 计
+        for (Dish dish : dishMapper.selectBatchIds(dishIds)) {
+            costs.put(dish.getId(), dish.getCostPrice());
+        }
+        return costs;
+    }
+
+    /**
+     * 一份盒饭的成本 = Σ(菜品单份成本 × 份数) + 每份包装成本。
+     *
+     * <p>**只要有一个菜的成没录，整份成本就是 null**，同时返回缺哪个菜。
+     * 这里不能「把缺的当 0 加总」：算出来的毛利会偏高，而且高得看不出来——
+     * 商家照这个数定价，亏的是真钱。宁可显示「—」让他去补成本。
+     *
+     * <p>毛利率用万分比整数（6535 = 65.35%），不用 double：金额全是分，
+     * 一路整数算下来不会有 0.30000000000000004 这种事。
+     */
+    private ComboCost costOf(Combo combo, Map<Long, Integer> unitCostByDish, int packageCost) {
+        List<ComboDish> dishes = combo.getDishes() == null ? List.of() : combo.getDishes();
+        if (dishes.isEmpty()) {
+            // 没配菜品就没有成本依据（自制菜直接整份卖的会走到这里），不算包装成本：
+            // 只有包装、没有原料的「成本」比没有更误导
+            return new ComboCost(null, null, null, List.of());
+        }
+        int total = packageCost;
+        List<String> missing = new ArrayList<>();
+        for (ComboDish dish : dishes) {
+            Integer unit = dish.dishId() == null ? null : unitCostByDish.get(dish.dishId());
+            if (unit == null) {
+                missing.add(dish.name() == null ? "（未命名菜品）" : dish.name());
+                continue;
+            }
+            total += unit * dish.qtyOrDefault();
+        }
+        if (!missing.isEmpty()) {
+            return new ComboCost(null, null, null, missing);
+        }
+        int price = combo.getPrice() == null ? 0 : combo.getPrice();
+        Integer margin = price <= 0 ? null : (int) Math.round((price - total) * 10000.0 / price);
+        return new ComboCost(total, price - total, margin, List.of());
     }
 
     @Transactional
@@ -322,5 +416,28 @@ public class ComboService {
     public record ComboCommand(Long id, String name, String cover, String desc, Integer price,
                                List<ComboDish> dishes, List<Long> specGroupIds,
                                String categoryCode, Integer sort) {
+    }
+
+    /**
+     * 商家端的盒饭行：盒饭本体 + 成本。
+     *
+     * <p>字段名与 {@link Combo} 保持一致，前端沿用原有绑定，只多取 {@link #cost()}。
+     * 单独一个类型而不是往实体上挂字段，是为了让「成本」在类型层面就走不出商家端接口。
+     */
+    public record ComboAdminView(Long id, String name, String cover, String desc, Integer price,
+                                 List<ComboDish> dishes, List<Long> specGroupIds, String status,
+                                 String categoryCode, Integer sort, ComboCost cost) {
+    }
+
+    /**
+     * 一份盒饭的成本与毛利，金额单位分。
+     *
+     * @param cost       成本；null = 算不出来（没配菜品、或某道菜没录成本）
+     * @param grossProfit 毛利 = 售价 − 成本；null 同上
+     * @param grossMargin 毛利率，**万分比**（6535 = 65.35%）；售价为 0 时是 null。可以是负数
+     * @param missingDishNames 缺成本的菜名；为空且 cost 也为 null，说明这份盒饭压根没配菜品
+     */
+    public record ComboCost(Integer cost, Integer grossProfit, Integer grossMargin,
+                            List<String> missingDishNames) {
     }
 }

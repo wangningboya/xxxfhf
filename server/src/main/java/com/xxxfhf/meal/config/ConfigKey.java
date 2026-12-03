@@ -19,6 +19,16 @@ public final class ConfigKey {
     public static final String PICKUP_SLOTS = "pickupSlots";
     /** 配送费（分） */
     public static final String DELIVERY_FEE = "deliveryFee";
+    /**
+     * 每份盒饭的包装成本（分）：餐盒与打包袋。
+     *
+     * <p>**不是一个收费项**，只在算毛利时扣掉，用户端看不到、也不收这笔钱。
+     * 单算原料会让毛利率系统性虚高几个点，而「要不要涨价」正是看这个数决定的。
+     * 0 表示不核算包装；缺失时按 {@link #PACKAGE_COST_DEFAULT} 取默认值。
+     */
+    public static final String PACKAGE_COST = "packageCost";
+    /** 包装成本默认 80 分（一次性餐盒 + 打包袋的常见价位） */
+    public static final int PACKAGE_COST_DEFAULT = 80;
     public static final String SHOP_NAME = "shopName";
     public static final String SHOP_NOTICE = "shopNotice";
     /**

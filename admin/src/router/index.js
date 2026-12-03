@@ -68,6 +68,13 @@ const routes = [
         meta: { title: '区域管理', perm: 'region.manage' },
       },
       {
+        // 经营分析（P1-1）：独立一级菜单，不放进「数据与对账」。
+        // 它是每天开店、打烊各看一次的工具，不是月末才做的核对 —— 放进去动作性质就混了
+        path: 'analysis',
+        component: () => import('../views/stat/AnalysisView.vue'),
+        meta: { title: '经营分析', perm: 'finance.view' },
+      },
+      {
         path: 'prep',
         component: () => import('../views/stat/PrepView.vue'),
         meta: { title: '备菜统计', perm: 'prep.view' },

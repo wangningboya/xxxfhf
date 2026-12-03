@@ -69,7 +69,7 @@ app:
     jpeg-quality: ${APP_UPLOAD_JPEG_QUALITY:0.82}
   qr:
     # 标签小程序码保留天数：超过这个天数的 qr/*.png 由定时任务删除，重打时按需重新生成
-    keep-days: ${APP_QR_KEEP_DAYS:180}
+    keep-days: ${APP_QR_KEEP_DAYS:90}
   rate-limit:
     # 应用层限流：只补 nginx 做不到的「按人」维度。nginx 已按来源 IP 限流（见 deploy/nginx/nginx.conf），
     # 两层叠加，nginx 挡工具，这里挡「同一个人慢慢刷」。规则与调参依据见 限流需求.md。

@@ -70,9 +70,8 @@ public class FinanceService {
         Accumulator refunded = new Accumulator();
 
         for (Order order : orders) {
-            int amount = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
-            boolean valid = !OrderStatus.CANCELLED.equals(order.getStatus())
-                    && !OrderStatus.REJECTED.equals(order.getStatus());
+            int amount = MoneyCalc.amountOf(order);
+            boolean valid = MoneyCalc.isValid(order);
             if (valid) {
                 receivable.add(amount);
             }
@@ -98,7 +97,7 @@ public class FinanceService {
                 // 已退款按**实际退的钱**累加，不是订单合计：线下退款天然会有部分退
                 // （少送一份、扣掉已发生的配送费），按合计算出来的「已退款」是虚的。
                 // refund_amount 为空的是 v3.49 之前的历史单，回退订单合计
-                case PayStatus.REFUNDED -> refunded.add(refundedAmount(order));
+                case PayStatus.REFUNDED -> refunded.add(MoneyCalc.refundedAmount(order));
                 default -> {
                 }
             }
@@ -145,7 +144,7 @@ public class FinanceService {
                 accumulate(pending, blankToEmpty(order.getPayMethod()), amount);
             }
             if (PayStatus.REFUNDED.equals(pay)) {
-                int back = refundedAmount(order);
+                int back = MoneyCalc.refundedAmount(order);
                 if (back > 0) {
                     accumulate(refunded, blankToEmpty(order.getRefundMethod()), back);
                 }
@@ -272,20 +271,15 @@ public class FinanceService {
         List<CheckRow> rows = new ArrayList<>();
         if (difference != 0) {
             for (Order order : orders) {
-                int amount = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
-                boolean valid = !OrderStatus.CANCELLED.equals(order.getStatus())
-                        && !OrderStatus.REJECTED.equals(order.getStatus());
+                int amount = MoneyCalc.amountOf(order);
+                boolean valid = MoneyCalc.isValid(order);
                 String pay = order.getPayStatus() == null ? "" : order.getPayStatus();
                 int rowReceivable = valid ? amount : 0;
                 if (valid && PayStatus.REFUNDED.equals(pay)) {
-                    rowReceivable -= refundedAmount(order);
+                    rowReceivable -= MoneyCalc.refundedAmount(order);
                 }
-                int rowReceived = switch (pay) {
-                    case PayStatus.PAID -> valid ? amount : 0;
-                    case PayStatus.REFUNDING -> amount;
-                    case PayStatus.REFUNDED -> amount - refundedAmount(order);
-                    default -> 0;
-                };
+                // 与六桶同源：这里少算一分，勾稽差额就会指出一个并不存在的问题
+                int rowReceived = MoneyCalc.netReceived(order);
                 int rowOutstanding = valid && (PayStatus.UNPAID.equals(pay) || PayStatus.CLAIMED.equals(pay))
                         ? amount : 0;
                 int contribution = rowReceivable - rowReceived - rowOutstanding;
@@ -302,10 +296,8 @@ public class FinanceService {
     private int refundedOnValid(List<Order> orders) {
         int total = 0;
         for (Order order : orders) {
-            boolean valid = !OrderStatus.CANCELLED.equals(order.getStatus())
-                    && !OrderStatus.REJECTED.equals(order.getStatus());
-            if (valid && PayStatus.REFUNDED.equals(order.getPayStatus())) {
-                total += refundedAmount(order);
+            if (MoneyCalc.isValid(order) && PayStatus.REFUNDED.equals(order.getPayStatus())) {
+                total += MoneyCalc.refundedAmount(order);
             }
         }
         return total;
@@ -318,8 +310,7 @@ public class FinanceService {
             if (!PayStatus.REFUNDED.equals(order.getPayStatus())) {
                 continue;
             }
-            int amount = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
-            total += amount - refundedAmount(order);
+            total += MoneyCalc.amountOf(order) - MoneyCalc.refundedAmount(order);
         }
         return total;
     }
@@ -344,7 +335,7 @@ public class FinanceService {
                     PayStatus.label(order.getPayStatus()),
                     order.getTotalAmount() == null ? 0 : order.getTotalAmount(),
                     // 非已退款的单这里是 0，前端只在已退款行上展示
-                    PayStatus.REFUNDED.equals(order.getPayStatus()) ? refundedAmount(order) : 0,
+                    PayStatus.REFUNDED.equals(order.getPayStatus()) ? MoneyCalc.refundedAmount(order) : 0,
                     order.getRefundRemark(),
                     itemsSummary(order)));
         }
@@ -411,7 +402,7 @@ public class FinanceService {
                     PayStatus.label(order.getPayStatus()),
                     yuan(order.getTotalAmount()),
                     PayStatus.REFUNDED.equals(order.getPayStatus())
-                            ? yuan(refundedAmount(order)) : "",
+                            ? yuan(MoneyCalc.refundedAmount(order)) : "",
                     order.getRefundRemark() == null ? "" : order.getRefundRemark(),
                     itemsSummary(order)));
         }
@@ -464,8 +455,7 @@ public class FinanceService {
     }
 
     private static boolean matches(Order order, String bucket) {
-        boolean valid = !OrderStatus.CANCELLED.equals(order.getStatus())
-                && !OrderStatus.REJECTED.equals(order.getStatus());
+        boolean valid = MoneyCalc.isValid(order);
         return switch (bucket) {
             case "receivable" -> valid;
             case "paid" -> valid && PayStatus.PAID.equals(order.getPayStatus());
@@ -476,14 +466,6 @@ public class FinanceService {
             default -> throw com.xxxfhf.meal.common.BizException.param(
                     "bucket 只能是 receivable / paid / unpaid / claimed / refunding / refunded");
         };
-    }
-
-    /** 实际退款额（分）：优先 refund_amount，为空回退订单合计（兼容 v3.49 之前的历史单） */
-    private static int refundedAmount(Order order) {
-        if (order.getRefundAmount() != null) {
-            return order.getRefundAmount();
-        }
-        return order.getTotalAmount() == null ? 0 : order.getTotalAmount();
     }
 
     private static String itemsSummary(Order order) {

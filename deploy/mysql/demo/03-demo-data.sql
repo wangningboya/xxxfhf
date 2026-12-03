@@ -6,13 +6,13 @@
 --    写入演示数据）。要给某个库灌数据时手动执行：
 --      docker exec -i meal-mysql sh -c 'mysql -u<user> -p"$MYSQL_PASSWORD" <库名>' < 本文件
 --
--- 覆盖：菜品 dish / 规格组 spec_group / 盒饭 combo / 每日菜单 daily_menu
+-- 覆盖：菜品 dish / 菜品成本版本 dish_cost_history / 规格组 spec_group / 盒饭 combo / 每日菜单 daily_menu
 -- 不覆盖：商家账号（应用启动时 AdminAccountInitializer 自动建 admin）、
 --          用户与订单（由小程序真实操作产生）、系统配置（02-data.sql 已有初始值）
 --
--- ⚠️ 幂等方式：本脚本**先清空自己拥有的 4 张表再全量插入**。
+-- ⚠️ 幂等方式：本脚本**先清空自己拥有的 5 张表再全量插入**。
 --    主键改为自增后不再有固定 id 可当幂等键，dish/combo/spec_group 也没有业务唯一键，
---    所以「重跑 = 重置这 4 张表的演示数据」。因为库内没有任何外键约束，清空是安全的；
+--    所以「重跑 = 重置这 5 张表的演示数据」。因为库内没有任何外键约束，清空是安全的；
 --    但订单里的菜单快照、daily_menu 的 sold_qty 会被重置 —— 仅限开发环境这么做。
 --    region 不在清空范围内：地址通过 region_id 引用它，重跑不能打断已有地址。
 --
@@ -35,6 +35,7 @@ SET NAMES utf8mb4;
 TRUNCATE TABLE `daily_menu`;
 TRUNCATE TABLE `combo`;
 TRUNCATE TABLE `spec_group`;
+TRUNCATE TABLE `dish_cost_history`;
 TRUNCATE TABLE `dish`;
 
 -- -----------------------------------------------------------------------------
@@ -51,26 +52,40 @@ VALUES ('主食', 1, 1,
         1, 'enabled');
 
 -- -----------------------------------------------------------------------------
--- 菜品（原料层，不定价；不含米饭——米饭走规格组）
+-- 菜品（原料层，不定售价；不含米饭——米饭走规格组）
+--   cost_price 是单份原料成本（分），盒饭成本由它累加而来。
+--   最后一项「绿色蔬菜」**故意留 NULL**：用来演示「缺成本」时页面显示「—」
+--   而不是把成本当 0（算成零成本会让毛利率虚高到接近 100%）。
 -- -----------------------------------------------------------------------------
-INSERT INTO `dish` (`name`, `category_code`, `status`, `sort`) VALUES
-    ('油豆腐烤肉',     NULL, 'enabled', 1),
-    ('萝卜干炒酱肉',   NULL, 'enabled', 2),
-    ('红烧小鲳鱼2条',   NULL, 'enabled', 3),
-    ('土豆炖牛腩', NULL, 'enabled', 4),
-    ('番茄炒蛋',   NULL, 'enabled', 5),
-    ('麻婆豆腐',   NULL, 'enabled', 6),
-    ('蒜蓉西兰花', NULL, 'enabled', 7),
-    ('热卤鸡腿', NULL, 'enabled', 8),
-    ('土豆胡萝卜烧牛肉', NULL, 'enabled', 9),
-    ('咸肉蒸蛋', NULL, 'enabled', 10),
-    ('毛豆子炒肉丝', NULL, 'enabled', 11),
-    ('四季豆肉末', NULL, 'enabled', 12),
-    ('红烧虾', NULL, 'enabled', 13),
-    ('肉末茄子', NULL, 'enabled', 14),
-    ('红烧鸡块', NULL, 'enabled', 15),
-    ('肉末豆腐', NULL, 'enabled', 16),
-    ('绿色蔬菜', NULL, 'enabled', 17);
+INSERT INTO `dish` (`name`, `category_code`, `cost_price`, `status`, `sort`) VALUES
+    ('油豆腐烤肉',     NULL, 350, 'enabled', 1),
+    ('萝卜干炒酱肉',   NULL, 300, 'enabled', 2),
+    ('红烧小鲳鱼2条',   NULL, 500, 'enabled', 3),
+    ('土豆炖牛腩', NULL, 450, 'enabled', 4),
+    ('番茄炒蛋',   NULL, 200, 'enabled', 5),
+    ('麻婆豆腐',   NULL, 180, 'enabled', 6),
+    ('蒜蓉西兰花', NULL, 200, 'enabled', 7),
+    ('热卤鸡腿', NULL, 320, 'enabled', 8),
+    ('土豆胡萝卜烧牛肉', NULL, 480, 'enabled', 9),
+    ('咸肉蒸蛋', NULL, 250, 'enabled', 10),
+    ('毛豆子炒肉丝', NULL, 280, 'enabled', 11),
+    ('四季豆肉末', NULL, 240, 'enabled', 12),
+    ('红烧虾', NULL, 600, 'enabled', 13),
+    ('肉末茄子', NULL, 220, 'enabled', 14),
+    ('红烧鸡块', NULL, 300, 'enabled', 15),
+    ('肉末豆腐', NULL, 180, 'enabled', 16),
+    ('绿色蔬菜', NULL, NULL, 'enabled', 17);
+
+-- -----------------------------------------------------------------------------
+-- 菜品成本版本基线（P1-2）
+--   每道菜一条 2020-01-01 的基线行，值等于上面的 cost_price —— 保证任何订单日期
+--   都能取到版本，不会走到「无版本回落投影」那条兜底路径。
+--   「绿色蔬菜」的 cost_price 是 NULL，基线行同样为 NULL：它是「未录入」，
+--   不是 0，页面显示「—」而不是把毛利率算成 100%。
+-- -----------------------------------------------------------------------------
+INSERT INTO `dish_cost_history` (`dish_id`, `cost_price`, `effective_from`, `operator_id`, `reason`)
+SELECT `id`, `cost_price`, '2020-01-01', 0, '演示数据基线'
+FROM `dish`;
 
 -- -----------------------------------------------------------------------------
 -- 把「名称 -> 自增 id」解析一次，下面拼快照 JSON 时直接引用

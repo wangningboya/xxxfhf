@@ -58,6 +58,36 @@
       <el-table-column label="价格" width="100" align="right">
         <template #default="{ row }"><span class="price">¥{{ yuan(row.price) }}</span></template>
       </el-table-column>
+      <el-table-column label="成本" width="96" align="right">
+        <template #default="{ row }">
+          <span v-if="row.cost && row.cost.cost !== null">¥{{ yuan(row.cost.cost) }}</span>
+          <el-tooltip v-else :content="costTip(row)" placement="top">
+            <span class="muted dash">—</span>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+      <el-table-column label="毛利" width="96" align="right">
+        <template #default="{ row }">
+          <span
+            v-if="row.cost && row.cost.grossProfit !== null"
+            :class="{ neg: row.cost.grossProfit < 0 }"
+          >
+            ¥{{ yuan(row.cost.grossProfit) }}
+          </span>
+          <span v-else class="muted dash">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="毛利率" width="88" align="right">
+        <template #default="{ row }">
+          <span
+            v-if="row.cost && row.cost.grossMargin !== null"
+            :class="{ neg: row.cost.grossMargin < 0 }"
+          >
+            {{ (row.cost.grossMargin / 100).toFixed(1) }}%
+          </span>
+          <span v-else class="muted dash">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="组成" min-width="240">
         <template #default="{ row }">
           <span>{{ dishesText(row) || '未配置' }}</span>
@@ -194,6 +224,18 @@ function yuan(cents) {
 
 function dishesText(row) {
   return (row.dishes || []).map((d) => (d.qty > 1 ? d.name + '×' + d.qty : d.name)).join('、');
+}
+
+/**
+ * 成本显示「—」时，鼠标停上去说明原因。
+ * 「—」和 ¥0.00 必须是两种显示：后者会被读成「不要钱、毛利 100%」。
+ */
+function costTip(row) {
+  const missing = (row.cost && row.cost.missingDishNames) || [];
+  if (!missing.length) {
+    return '这份盒饭还没配菜品，无法计算成本';
+  }
+  return '缺少成本：' + missing.join('、') + '（去「菜品库」补录）';
 }
 
 function load() {
@@ -356,6 +398,15 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* 亏钱要一眼看见：毛利率为负就是卖一份亏一份，比数字小一点重要得多 */
+.neg {
+  color: var(--el-color-danger);
+}
+
+.dash {
+  cursor: help;
+}
+
 .cover-preview {
   width: 84px;
   height: 84px;

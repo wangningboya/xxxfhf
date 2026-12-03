@@ -115,6 +115,25 @@ class ConfigControllerTest {
                 .containsEntry(ConfigKey.SHOP_PHONE, "");
     }
 
+    @Test
+    void packageCostOverCeilingIsRejected() {
+        // 这一项参与毛利计算，填成 2001 分（20 元以上）多半是把「元」当「分」了，
+        // 结果会让所有盒饭毛利显示成大额亏损，而页面上不会有任何报错
+        assertThatThrownBy(() -> controller.save(single(ConfigKey.PACKAGE_COST, "2001")))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("每份包装成本必须在 0 ~ 2000 之间");
+
+        verify(configService, never()).setAll(any());
+    }
+
+    @Test
+    void zeroPackageCostIsAccepted() {
+        // 0 = 不核算包装，是商家可能主动选的合法值（比如不用一次性餐盒）
+        controller.save(single(ConfigKey.PACKAGE_COST, "0"));
+
+        verify(configService).setAll(any());
+    }
+
     private static Map<String, String> values(String... keyValuePairs) {
         Map<String, String> map = new LinkedHashMap<>();
         for (int i = 0; i < keyValuePairs.length; i += 2) {
