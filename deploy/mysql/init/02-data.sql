@@ -48,7 +48,7 @@ VALUES ('cutoffTime', '21:00', '截单时间 HH:mm，供餐日前一天生效，
        ('prepayReleaseMinutes', '30', '未付款订单释放份数的等待分钟数'),
        ('closedDates', '[]', '停业的供餐日列表 ["2026-12-01"]'),
        ('groupOpenIds', '[]', '允许进入本店的微信群 openGId 白名单（JSON 数组）；空数组表示只允许邀请码进入'),
-       ('subscribeTemplates', '{}', '订阅消息模板（JSON 对象）；空对象表示未申请模板、不发通知。结构见技术文档')
+       ('subscribeTemplates', '{"accepted":{"templateId":"b5jJRQwng514myFXOsLuSLDxaVzMIDzbwLUpFKqB5ZU","page":"pages/order/detail?orderId={orderId}","fields":{"thing2":"shopName","thing4":"summary","character_string6":"orderNo","thing5":"serveTip","thing9":"serveInfo"}},"rejected":{"templateId":"qk-sIMYmoL0PhyLV-CjVIfHxDd-HmZ5tTgRNO_yeFwY","page":"pages/order/detail?orderId={orderId}","fields":{"thing2":"reason","character_string4":"orderNo","thing1":"shopName"}},"ready":{"templateId":"7Fb9GjfQAgGf-ZmIuLzf7In1qjtasqqZaQaZxLsF-UY","page":"pages/order/detail?orderId={orderId}","fields":{"thing11":"summary","character_string12":"pickupCode","thing23":"shopName"}},"delivered":{"templateId":"xeXcnfIwF2fDiFOFcQwgYyHV6QMO-f1RvffX-8QKIog","page":"pages/order/detail?orderId={orderId}","fields":{"thing1":"shopName","character_string2":"orderNo","thing6":"summary"}}}', '订阅消息模板（JSON 对象）；四个用户侧模板：接单/拒单/取餐/配送，与 confirm.js 的 ID 一致；商家侧模板未申请故未配置')
 ON DUPLICATE KEY UPDATE `config_key` = `config_key`;
 
 -- -----------------------------------------------------------------------------
