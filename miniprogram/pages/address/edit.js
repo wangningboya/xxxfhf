@@ -43,16 +43,17 @@ Page({
   loadRegions(editId) {
     Promise.all([
       request({ url: '/region/list' }),
-      editId ? request({ url: '/address/mine' }) : Promise.resolve([]),
+      // 编辑要回填完整号码，单独取这一条：/address/mine 返回的是掩码，
+      // 把掩码塞进输入框再保存，会被下面的 ^1[3-9]\d{9}$ 拦死（v3.81）
+      editId ? request({ url: '/address/detail?id=' + editId }) : Promise.resolve(null),
     ])
-      .then(([regions, list]) => {
+      .then(([regions, addr]) => {
         const enabledRegions = regions || [];
         if (!editId) {
           this.setData({ regions: enabledRegions });
           return;
         }
-        const addr = (list || []).find((a) => a.id === editId);
-        if (!addr) {
+        if (!addr || !addr.id) {
           wx.showToast({ title: '地址不存在', icon: 'none' });
           return;
         }

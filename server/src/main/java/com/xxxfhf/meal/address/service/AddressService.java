@@ -89,19 +89,47 @@ public class AddressService {
                 addresses.stream().map(Address::getRegionId).toList());
         List<AddressView> views = new ArrayList<>(addresses.size());
         for (Address address : addresses) {
-            views.add(viewOf(address, regionStatusOf(regionStatuses, address.getRegionId())));
+            // 列表一律掩码（v3.81）：前端只渲染返回值，不参与截断。
+            // 完整号码改由 viewOfOwned 单独提供，只给编辑页回填用
+            views.add(viewOf(address, regionStatusOf(regionStatuses, address.getRegionId()), true));
         }
         return views;
     }
 
-    private static AddressView viewOf(Address address, String regionStatus) {
+    /**
+     * 单条地址，供「编辑地址」页回填表单（v3.81）：**返回明文手机号**。
+     *
+     * <p>做法与 `GET /auth/my-phone` 同构——只按登录用户查，**不收 userId 入参**，
+     * 因此没有「传别人的 id 取到明号」的可能。非本人地址一律 403。
+     *
+     * <p>为什么列表不能直接给明文：列表页与确认订单页是「展示」，隐私政策承诺
+     * 列表/详情不出现完整号码；而编辑页是「更正」场景，必须能带出原号，
+     * 否则用户点保存就被前端正则拦死（掩码存不回去）。两个场景拆成两个出口。
+     */
+    public AddressView viewOfOwned(Long addressId, Long userId) {
+        Address address = require(addressId);
+        // 必须 fail-closed：userId 为空就拒绝，不能「为空则跳过校验」。
+        // 调用方目前只有 UserContext.userId()（未登录直接抛 401，取不到 null），
+        // 但写成 `userId != null && ...` 等于留了一个 null 即放行的后门 ——
+        // 将来任何一个内部调用忘了传人就静默返回别人的明文号码
+        if (userId == null || !userId.equals(address.getUserId())) {
+            throw BizException.forbidden("只能查看自己的地址");
+        }
+        String regionStatus = regionStatusOf(
+                regionService.statusesOf(Collections.singletonList(address.getRegionId())),
+                address.getRegionId());
+        return viewOf(address, regionStatus, false);
+    }
+
+    private static AddressView viewOf(Address address, String regionStatus, boolean maskPhone) {
         Usability usability = usabilityOf(address, regionStatus);
         boolean enabled = isEnabled(address);
         // 编辑入口只对「两侧都启用」的地址开放。停用的地址让用户改没有意义，
         // 更糟的是他能把区域换掉来绕过停用（D-34）；待确认 / 已驳回仍可改，那是审核流程的一部分
         boolean editable = enabled && "enabled".equals(regionStatus);
+        String phone = maskPhone ? MaskUtil.phoneShort(address.getPhone()) : address.getPhone();
         return new AddressView(address.getId(), address.getRegionId(), address.getRegionName(),
-                address.getContactName(), address.getPhone(), address.getDetail(), address.getTag(),
+                address.getContactName(), phone, address.getDetail(), address.getTag(),
                 address.getSource(), address.getStatus(), address.getRejectReason(),
                 enabled, address.getDisabledReason(), regionStatus,
                 usability.usable(), usability.label(), editable);
