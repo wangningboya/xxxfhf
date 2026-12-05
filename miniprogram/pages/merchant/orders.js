@@ -209,6 +209,11 @@ Page({
       pickupSlot: order.pickupSlot,
       deliveryType: order.deliveryType,
       regionName: order.address ? order.address.regionName : '',
+      /*
+       * 详细地址（门牌）。列表原先只给区域，配送员拿着「XX 区」找不到人，
+       * 还得点进详情再看一眼 —— 地址是这一行最该有的信息之一（自取单为空）。
+       */
+      addressText: order.address ? (order.address.detail || '') : '',
       userNickName: row.userNickName || '群成员',
       userPhone: row.userPhone || '',
       summary: (order.items || []).map((it) => it.name + '×' + it.qty).join('、'),
@@ -343,7 +348,87 @@ Page({
   },
 
   /**
-   * 批量拒单：整批共用一条原因。
+   * 行内快捷接单：不弹确认，点了就接。
+   *
+   * 接单是这一页最高频的动作，每单都弹窗等于把「点两下」变「点三下」。
+   * 成功后**就地改这一行**而不是整页 reload —— reload 会把列表清空重拉，
+   * 商家刚接到一半就被弹回顶部，几十单的队列根本没法顺序处理。
+   */
+  onQuickAccept(e) {
+    if (this.data.accepting || this.data.printMode) {
+      // 静默挡回比报错更难查：商家只看到「点了没反应」，不知道是上一步还在跑
+      if (this.data.accepting) {
+        wx.showToast({ title: '上一单还在处理，稍等', icon: 'none' });
+      }
+      return;
+    }
+    /*
+     * id 一律按**字符串**处理，别 Number()：
+     * 服务端 IdJsonConfig 把名字以 id / Id / ids 结尾的 Long 出参序列化成字符串
+     * （`orderId: "123"`），而 `accepted` 不在那条命名规则里、是数字数组。
+     * 两边类型不一致时 `accepted.indexOf(id)`、`row.orderId === id` 会全部落空 ——
+     * 表现就是「弹了已接单、列表那行却没变」或「点了完全没反应」。
+     */
+    const id = String(e.currentTarget.dataset.id);
+    this.setData({ accepting: true });
+    request({ url: '/admin/order/accept', method: 'POST', data: { orderIds: [id] } })
+      .then((result) => {
+        const accepted = (result.accepted || []).map(String);
+        const warnings = result.warnings || [];
+        if (accepted.indexOf(id) >= 0) {
+          this.markAccepted(id);
+          wx.showToast({ title: '已接单', icon: 'success' });
+        } else {
+          // 份数被释放、别人刚拒过这类：状态已经变了，重拉一次比留在错的行上强
+          wx.showToast({ title: '这单状态已变，已刷新', icon: 'none' });
+          this.reload();
+        }
+        if (warnings.length) {
+          wx.showModal({ title: '接单提醒', content: warnings.join('\n'), showCancel: false });
+        }
+      })
+      .catch((err) => app.toastError(err))
+      .then(() => this.setData({ accepting: false }));
+  },
+
+  /** 就地更新已接的那一行：状态、标签、勾选一起改，避免整页重拉 */
+  markAccepted(id) {
+    const selected = Object.assign({}, this.data.selected);
+    delete selected[id];
+    /*
+     * 用 String() 兜一层而不是 `!==` 裸比：万一哪天某个接口的 id 又变回数字，
+     * 这里静默不改行比报错更难受（界面看着接单成功、行还是「待接单」）。
+     */
+    const list = this.data.list.map((row) => {
+      if (String(row.orderId) !== String(id)) {
+        return row;
+      }
+      return Object.assign({}, row, {
+        status: 'accepted',
+        statusLabel: dict.label('order_status', 'accepted', '已接单'),
+        tagClass: 'tag-' + dict.tagType('order_status', 'accepted'),
+        selectable: false,
+      });
+    });
+    this.applySelected(selected);
+    this.setData({ list });
+  },
+
+  /** 行内快捷拒单：口径与批量完全一致（原因必填 + 声称已付款先核实收款） */
+  onQuickReject(e) {
+    if (this.data.printMode) {
+      return;
+    }
+    const id = String(e.currentTarget.dataset.id);
+    const row = this.data.list.find((item) => String(item.orderId) === id);
+    if (!row) {
+      return;
+    }
+    this.askReject([id], row.payStatus === 'claimed' ? 1 : 0);
+  },
+
+  /**
+   * 批量拒单入口（勾选后点底部按钮）。
    *
    * 用 wx.showModal 的 editable 输入而不是跳新页面：拒单是个「点了就要马上给结果」的动作，
    * 多跳一页反而慢。原因必填 —— 顾客会在订单详情里看到这句话。
@@ -357,14 +442,23 @@ Page({
       wx.showToast({ title: '请先勾选订单', icon: 'none' });
       return;
     }
-    if (this.data.rejecting) {
-      return;
-    }
     const claimedCount = (this.data.list || [])
       .filter((row) => this.data.selected[row.orderId] && row.payStatus === 'claimed').length;
+    this.askReject(orderIds, claimedCount);
+  },
+
+  /**
+   * 拒单的统一实现：批量（多个 id）与行内快捷（一个 id）共用。
+   * 两处各写一套「原因必填 + 收款核实」，迟早有一边漏掉核实那步。
+   */
+  askReject(orderIds, claimedCount) {
+    if (this.data.rejecting) {
+      wx.showToast({ title: '上一单还在处理，稍等', icon: 'none' });
+      return;
+    }
     const askReason = (receiveMethod) => {
       wx.showModal({
-        title: '批量拒单（' + orderIds.length + ' 单）',
+        title: orderIds.length > 1 ? '批量拒单（' + orderIds.length + ' 单）' : '拒单',
         editable: true,
         placeholderText: '拒单原因必填，顾客会看到',
         success: (res) => {

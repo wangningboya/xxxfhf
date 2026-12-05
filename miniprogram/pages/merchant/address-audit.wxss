@@ -72,12 +72,14 @@
   font-size: 28rpx;
   color: #1a1a1a;
   margin-bottom: 6rpx;
+  word-break: break-all;
 }
 
 .addr-detail-2 {
   font-size: 26rpx;
   color: #4a4a4a;
   line-height: 1.5;
+  word-break: break-all;
 }
 
 .addr-meta {
@@ -90,6 +92,7 @@
   font-size: 24rpx;
   line-height: 1.5;
   color: #d93026;
+  word-break: break-all;
 }
 
 /* 不可下单的原因：可能是待确认、已驳回、地址停用，也可能是所属区域停用（N-44） */
@@ -98,6 +101,7 @@
   font-size: 24rpx;
   line-height: 1.5;
   color: #a86b00;
+  word-break: break-all;
 }
 
 .addr-ops {

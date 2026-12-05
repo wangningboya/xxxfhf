@@ -84,6 +84,7 @@ page {
   font-size: 26rpx;
   color: #8a8a8a;
   line-height: 1.6;
+  word-break: break-all;
 }
 
 .remain {

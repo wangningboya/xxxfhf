@@ -188,6 +188,7 @@
   margin-top: 14rpx;
   font-size: 24rpx;
   color: #c0392b;
+  word-break: break-all;
 }
 
 .user-hint {

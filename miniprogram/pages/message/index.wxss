@@ -143,6 +143,8 @@ page {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  /* 正文带的是拒单原因这类自由文本：无断点的长串会整行横着被切掉 */
+  word-break: break-all;
 }
 
 .msg-unread .msg-content {

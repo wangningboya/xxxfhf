@@ -77,8 +77,12 @@
       <text>{{item.orderNo}}</text>
       <text wx:if="{{item.pickupCode}}"> · 码 {{item.pickupCode}}</text>
       <text wx:if="{{item.pickupSlot}}"> · {{item.pickupSlot}}</text>
-      <text wx:if="{{item.deliveryType === 'delivery'}}"> · 配送到 {{item.regionName}}</text>
-      <text wx:else> · 自取</text>
+      <text wx:if="{{item.deliveryType !== 'delivery'}}"> · 自取</text>
+    </view>
+
+    <!-- 配送地址：门牌要摆出来。只给区域，配送员到楼下还得打电话问是哪一户 -->
+    <view class="order-addr" wx:if="{{item.deliveryType === 'delivery'}}">
+      配送到 {{item.regionName}} {{item.addressText}}
     </view>
 
     <view class="badges">
@@ -92,6 +96,17 @@
     <view class="order-foot">
       <text class="order-phone" wx:if="{{item.userPhone}}">{{item.userPhone}}</text>
       <text class="order-amount">¥{{item.totalText}}</text>
+    </view>
+
+    <!--
+      行内快捷接单 / 拒单（v3.84）：不必点进详情，也不靠勾选批量。
+      只在可接单的行出现（待接单且用户没申请取消，与勾选规则同一个 selectable）；
+      打印模式下隐藏 —— 那时勾的多是已接单的单，接单按钮摆在旁边迟早点错。
+      catchtap：按钮不能冒泡成「打开详情」。
+    -->
+    <view class="order-actions" wx:if="{{!printMode && item.selectable}}">
+      <view class="mini-btn mini-reject" data-id="{{item.orderId}}" catchtap="onQuickReject">拒单</view>
+      <view class="mini-btn mini-accept" data-id="{{item.orderId}}" catchtap="onQuickAccept">接单</view>
     </view>
   </view>
 

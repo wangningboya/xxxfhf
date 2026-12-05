@@ -87,6 +87,7 @@ page {
   font-size: 26rpx;
   color: #4a4a4a;
   line-height: 1.5;
+  word-break: break-all;
 }
 
 .addr-pending {
@@ -100,6 +101,7 @@ page {
   font-size: 22rpx;
   line-height: 1.5;
   color: #d93026;
+  word-break: break-all;
 }
 
 /* 不可用的地址置灰保留：藏起来用户只会重新录一条一模一样的 */
@@ -118,6 +120,7 @@ page {
   font-size: 22rpx;
   line-height: 1.5;
   color: #a86b00;
+  word-break: break-all;
 }
 
 .addr-edit {

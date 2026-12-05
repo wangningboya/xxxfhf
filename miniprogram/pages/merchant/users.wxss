@@ -76,6 +76,7 @@
   font-size: 24rpx;
   line-height: 1.5;
   color: #d93026;
+  word-break: break-all;
 }
 
 /* 地址不能下单的原因：可能是待确认、已驳回、地址停用，也可能是所属区域停用（N-44） */
@@ -84,12 +85,14 @@
   font-size: 24rpx;
   line-height: 1.5;
   color: #a86b00;
+  word-break: break-all;
 }
 
 .addr-detail {
   font-size: 28rpx;
   color: #1a1a1a;
   margin-bottom: 6rpx;
+  word-break: break-all;
 }
 
 .addr-ops {

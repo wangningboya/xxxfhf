@@ -46,11 +46,15 @@ page {
   color: #1a1a1a;
   text-align: right;
   max-width: 440rpx;
+  /* 这一列会挂备注 / 拒单原因 / 收货地址，都是自由文本：
+     中文能自动换行，一串数字或英文没有断点就会横着溢出 */
+  word-break: break-all;
 }
 
 .muted {
   color: #9a9a9a;
   font-size: 24rpx;
+  word-break: break-all;
 }
 
 .empty {

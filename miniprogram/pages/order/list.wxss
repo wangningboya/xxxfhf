@@ -75,6 +75,8 @@ page {
   font-size: 30rpx;
   color: #1a1a1a;
   line-height: 1.5;
+  /* 菜品名是商家自由填的，遇到长英文/编号要能断 */
+  word-break: break-all;
 }
 
 .order-reason {
@@ -82,6 +84,7 @@ page {
   font-size: 24rpx;
   color: #d9534f;
   line-height: 1.5;
+  word-break: break-all;
 }
 
 .order-cancel {

@@ -45,6 +45,7 @@
   font-size: 26rpx;
   color: #c0392b;
   line-height: 1.6;
+  word-break: break-all;
 }
 
 .handle {
@@ -87,6 +88,7 @@
   font-size: 22rpx;
   color: #9a9a9a;
   line-height: 1.5;
+  word-break: break-all;
 }
 
 .item-price {
@@ -195,6 +197,8 @@
   font-size: 24rpx;
   line-height: 1.5;
   color: #888888;
+  /* 时间后面的备注就是拒单原因，长串无断点会顶破卡片 */
+  word-break: break-all;
 }
 
 .tl-time {

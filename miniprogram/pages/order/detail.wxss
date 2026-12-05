@@ -53,6 +53,9 @@ page {
   font-size: 26rpx;
   color: #c0392b;
   line-height: 1.6;
+  /* 拒单原因 / 取消原因是自由文本：商家打一串数字或英文时没有断行点，
+     默认 word-break 会整串顶出卡片 */
+  word-break: break-all;
 }
 
 .alert-warn {
@@ -109,6 +112,7 @@ page {
   font-size: 22rpx;
   color: #9a9a9a;
   line-height: 1.5;
+  word-break: break-all;
 }
 
 .item-price {
@@ -129,6 +133,8 @@ page {
   max-width: 460rpx;
   text-align: right;
   color: #1a1a1a;
+  /* 备注 / 退款原因 / 取餐点地址都挂在这一列 */
+  word-break: break-all;
 }
 
 .sum-total {
@@ -274,6 +280,8 @@ page {
   font-size: 24rpx;
   line-height: 1.5;
   color: #888888;
+  /* 拒单原因就在这条时间轴里，长串无断点会顶破卡片 */
+  word-break: break-all;
 }
 
 /* 自取点地址：允许换行，长地址不挤成一行 */
