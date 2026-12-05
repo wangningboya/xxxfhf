@@ -1,0 +1,113 @@
+<view class="page">
+  <view class="card">
+    <view class="chips">
+      <view
+        wx:for="{{tabs}}"
+        wx:key="key"
+        class="chip {{status === item.key ? 'chip-active' : ''}}"
+        data-status="{{item.key}}"
+        bindtap="onStatus"
+      >{{item.label}}</view>
+    </view>
+
+    <view class="filters">
+      <picker
+        class="filter-region"
+        mode="selector"
+        range="{{regionOptions}}"
+        range-key="name"
+        value="{{regionIndex}}"
+        bindchange="onRegion"
+      >
+        <view class="field-input">{{regionOptions[regionIndex].name}} ›</view>
+      </picker>
+      <input
+        class="field-input filter-keyword"
+        placeholder="联系人 / 手机号 / 详细地址"
+        placeholder-class="ph"
+        value="{{keyword}}"
+        confirm-type="search"
+        bindinput="onKeyword"
+        bindconfirm="onSearch"
+      />
+    </view>
+  </view>
+
+  <view wx:if="{{loading && rows.length === 0}}" class="empty">
+    <view class="empty-title">加载中…</view>
+  </view>
+
+  <view wx:if="{{!loading && rows.length === 0}}" class="empty">
+    <view class="empty-title">没有符合条件的地址</view>
+    <view class="empty-desc">{{status === 'pending' ? '没有待确认的地址，用户提交后会出现在这里' : '换个页签或调整筛选条件试试'}}</view>
+  </view>
+
+  <view wx:for="{{rows}}" wx:key="id" class="card">
+    <view class="addr-top">
+      <view class="addr-user">
+        <text class="user-name">{{item.userName || '未填昵称'}}</text>
+        <text class="muted">{{item.userPhone || '无手机号'}}</text>
+        <text wx:if="{{item.needAudit}}" class="audit-tag">未审核</text>
+      </view>
+      <text class="addr-status {{item.status === 'active' ? 'addr-on' : (item.status === 'rejected' ? 'addr-off' : '')}}">{{item.statusText}}</text>
+    </view>
+
+    <view class="addr-detail">{{item.regionName}} · {{item.contactName}} {{item.phone}}</view>
+    <view class="addr-detail-2">{{item.detail}}</view>
+    <view class="muted addr-meta">
+      <text wx:if="{{item.tag}}">标签 {{item.tag}} · </text>
+      <text>{{item.sourceText}}提交 · {{item.createdText}}</text>
+    </view>
+
+    <view wx:if="{{item.status === 'rejected' && item.rejectReason}}" class="addr-reject">驳回原因：{{item.rejectReason}}</view>
+    <view wx:if="{{item.unusableText}}" class="addr-unusable">不可下单：{{item.unusableText}}</view>
+
+    <view class="addr-ops">
+      <text class="op" data-index="{{index}}" bindtap="onEdit">编辑</text>
+      <text wx:if="{{item.status !== 'active'}}" class="op" data-index="{{index}}" bindtap="onApprove">通过</text>
+      <text wx:if="{{item.status !== 'rejected'}}" class="op op-danger" data-index="{{index}}" bindtap="onReject">驳回</text>
+      <text wx:if="{{item.status === 'active'}}" class="op op-danger" data-index="{{index}}" bindtap="onRevoke">收回</text>
+      <text class="op" data-index="{{index}}" bindtap="onToggleEnabled">{{item.enabled ? '停用' : '启用'}}</text>
+      <text class="op op-danger" data-index="{{index}}" bindtap="onDelete">删除</text>
+    </view>
+
+    <!-- 编辑表单：一次只展开一条 -->
+    <view wx:if="{{form && form.id === item.id}}" class="form">
+      <view class="field">
+        <text class="field-label">区域</text>
+        <picker mode="selector" range="{{regions}}" range-key="name"
+                value="{{formRegionIndex}}" bindchange="onRegionChange">
+          <view class="field-input">{{regions[formRegionIndex].name || '请选择'}} ›</view>
+        </picker>
+      </view>
+      <view class="field">
+        <text class="field-label">联系人</text>
+        <input class="field-input" placeholder="收货人姓名" placeholder-class="ph"
+               value="{{form.contactName}}" data-key="contactName" bindinput="onFormInput" />
+      </view>
+      <view class="field">
+        <text class="field-label">手机号<text class="req">*</text></text>
+        <input class="field-input" type="number" maxlength="11" placeholder="11 位手机号"
+               placeholder-class="ph" value="{{form.phone}}" data-key="phone" bindinput="onFormInput" />
+      </view>
+      <view class="field">
+        <text class="field-label">详细地址</text>
+        <input class="field-input" placeholder="楼栋、门牌号" placeholder-class="ph"
+               value="{{form.detail}}" data-key="detail" bindinput="onFormInput" />
+      </view>
+      <view class="field">
+        <text class="field-label">标签</text>
+        <input class="field-input" placeholder="公司 / 家（可不填）" placeholder-class="ph"
+               value="{{form.tag}}" data-key="tag" bindinput="onFormInput" />
+      </view>
+      <view class="form-ops">
+        <view class="btn btn-ghost" bindtap="onCancelForm">取消</view>
+        <view class="btn" bindtap="onSave">{{saving ? '保存中…' : '保存地址'}}</view>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{rows.length > 0}}" class="list-foot">
+    {{loading ? '加载中…' : (noMore ? '没有更多了' : '上滑加载更多')}}
+  </view>
+</view>

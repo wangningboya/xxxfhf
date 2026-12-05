@@ -212,12 +212,11 @@ public class AddressService {
     public PageResult<AddressRow> page(String status, Integer enabled, Long userId, Long regionId,
                                        String keyword, int page, int pageSize) {
         String kw = keyword == null ? "" : keyword.trim();
-        // 待确认队列要「先来的先审」，所以正序；其余页签看最近发生的，倒序。
+        // 一律「最近发生的在前」（v3.82 起）：待确认队列此前用 created_at ASC「先来先审」，
+        // 但两端统一改成倒序后，刚提交的申请一眼能看到，久未处理的也不会因为翻页沉底。
+        // FIELD 让「待确认 → 驳回 → 可用」这个优先级在「全部」页签里仍然成立。
         // 片段是常量，不含用户输入。
-        boolean pendingQueue = "pending".equals(status);
-        String orderBy = pendingQueue
-                ? "ORDER BY created_at ASC"
-                : "ORDER BY FIELD(status, 'pending', 'rejected', 'active'), created_at DESC";
+        String orderBy = "ORDER BY FIELD(status, 'pending', 'rejected', 'active'), created_at DESC";
 
         Page<Address> pager = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 100));
         IPage<Address> result = addressMapper.selectPage(pager, Wrappers.<Address>lambdaQuery()

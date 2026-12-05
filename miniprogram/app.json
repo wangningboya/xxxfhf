@@ -29,6 +29,7 @@
     "pages/merchant/refund",
     "pages/merchant/proxy-order",
     "pages/merchant/users",
+    "pages/merchant/address-audit",
     "pages/merchant/regions",
     "pages/merchant/combos",
     "pages/merchant/combo-edit",

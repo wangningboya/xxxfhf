@@ -1,0 +1,152 @@
+@import "./merchant.wxss";
+
+/*
+ * 地址行的样式与「用户与地址」页基本同构（同一份信息、同一套配色），
+ * 但页面 wxss 不能跨页引用 users.wxss，这里按需要复制一份。
+ * 改动时两个页面一起看：文案可以各写各的，颜色与间距不该漂。
+ */
+
+.filters {
+  display: flex;
+  align-items: center;
+  margin-top: 16rpx;
+}
+
+.filter-region {
+  width: 220rpx;
+  margin-right: 16rpx;
+}
+
+.filter-keyword {
+  flex: 1;
+}
+
+.addr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+}
+
+/* 昵称 + 掩码手机号 + 未审核标记同一行，空间不够时让手机号先换行 */
+.addr-user {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.user-name {
+  font-size: 30rpx;
+  color: #1a1a1a;
+  font-weight: 600;
+  margin-right: 12rpx;
+}
+
+/* 未审核标记：地址可以照常确认，但他要等账号审核通过才能下单 */
+.audit-tag {
+  font-size: 22rpx;
+  color: #a86b00;
+  background: #fff7e6;
+  border-radius: 8rpx;
+  padding: 2rpx 10rpx;
+  margin-left: 12rpx;
+}
+
+.addr-status {
+  font-size: 24rpx;
+  color: #a8a8a8;
+  flex-shrink: 0;
+  margin-left: 16rpx;
+}
+
+.addr-on {
+  color: #2e7d32;
+}
+
+.addr-off {
+  color: #d93026;
+}
+
+.addr-detail {
+  font-size: 28rpx;
+  color: #1a1a1a;
+  margin-bottom: 6rpx;
+}
+
+.addr-detail-2 {
+  font-size: 26rpx;
+  color: #4a4a4a;
+  line-height: 1.5;
+}
+
+.addr-meta {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+}
+
+.addr-reject {
+  margin-top: 6rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: #d93026;
+}
+
+/* 不可下单的原因：可能是待确认、已驳回、地址停用，也可能是所属区域停用（N-44） */
+.addr-unusable {
+  margin-top: 6rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: #a86b00;
+}
+
+.addr-ops {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 16rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx solid #f4f5f7;
+}
+
+.op {
+  font-size: 24rpx;
+  color: #4a6fa5;
+  margin-right: 32rpx;
+}
+
+.op-danger {
+  color: #c0392b;
+}
+
+.form {
+  margin-top: 20rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx dashed #e6e6e6;
+}
+
+.form-ops {
+  display: flex;
+  margin-top: 24rpx;
+}
+
+.form-ops .btn {
+  flex: 1;
+  margin-right: 20rpx;
+}
+
+.form-ops .btn:last-child {
+  margin-right: 0;
+}
+
+/* 必填星号：地址手机号为必填项（需求 4.8） */
+.req {
+  color: #e54d42;
+  margin-left: 4rpx;
+}
+
+.list-foot {
+  padding: 8rpx 0 32rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #a8a8a8;
+}

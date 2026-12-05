@@ -47,7 +47,9 @@
       <view class="stat-num">{{pendingAudit}}</view>
       <view class="stat-label">{{auditLabel}}</view>
     </view>
-    <view class="stat" data-url="/pages/merchant/users" bindtap="onGo">
+    <!-- 地址审核是跨用户队列，直接进「地址审核」页；没 user.address 权限的账号看不到这张卡
+         （原先指向「用户与地址」，那页要自己猜是谁，等于看不到待确认地址） -->
+    <view wx:if="{{can.address}}" class="stat" data-url="/pages/merchant/address-audit" bindtap="onGo">
       <view class="stat-num {{pendingAddress > 0 ? 'stat-warn' : ''}}">{{pendingAddress}}</view>
       <view class="stat-label">待确认地址</view>
     </view>

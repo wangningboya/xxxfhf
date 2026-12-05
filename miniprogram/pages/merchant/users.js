@@ -2,6 +2,7 @@ const app = getApp();
 const { request } = require('../../utils/request');
 const dict = require('../../utils/dict');
 const { unusableText, enabledText } = require('../../utils/address');
+const addressForm = require('../../utils/address-form');
 
 /**
  * 地址三态：待确认→通过 / 驳回，驳回必须给原因（用户端会原样显示）。
@@ -273,25 +274,16 @@ Page({
     if (!form) {
       return;
     }
-    if (!form.regionId) {
-      wx.showToast({ title: '请选择区域', icon: 'none' });
-      return;
-    }
-    if (!form.contactName || !form.contactName.trim()) {
-      wx.showToast({ title: '请填写联系人', icon: 'none' });
-      return;
-    }
-    if (!form.phone || !/^1[3-9]\d{9}$/.test(form.phone.trim())) {
-      wx.showToast({ title: '手机号必填，11 位（1[3-9] 开头）', icon: 'none' });
-      return;
-    }
-    if (!form.detail || !form.detail.trim()) {
-      wx.showToast({ title: '请填写详细地址', icon: 'none' });
+    // 校验与提交都在 utils/address-form.js，与「地址审核」页共用一份
+    const error = addressForm.validate(form);
+    if (error) {
+      wx.showToast({ title: error, icon: 'none' });
       return;
     }
 
     this.setData({ saving: true });
-    request({ url: '/admin/address/save', method: 'POST', data: form })
+    addressForm
+      .save(form)
       .then(() => {
         wx.showToast({ title: '已保存', icon: 'success' });
         this.setData({ saving: false, form: null });
@@ -344,11 +336,8 @@ Page({
   },
 
   postAddressStatus(addressId, status, reason) {
-    request({
-      url: '/admin/address/status',
-      method: 'POST',
-      data: { addressId, status, reason: reason || null },
-    })
+    addressForm
+      .setStatus(addressId, status, reason)
       .then(() => {
         wx.showToast({ title: status === 'active' ? '已通过' : '已更新', icon: 'success' });
         this.loadAddresses(this.data.selectedUser.userId);
@@ -399,11 +388,8 @@ Page({
   },
 
   postAddressEnabled(addressId, enabled, reason) {
-    request({
-      url: '/admin/address/enabled',
-      method: 'POST',
-      data: { addressId, enabled, reason: reason || null },
-    })
+    addressForm
+      .setEnabled(addressId, enabled, reason)
       .then(() => {
         wx.showToast({ title: enabled ? '已启用' : '已停用', icon: 'success' });
         this.loadAddresses(this.data.selectedUser.userId);
@@ -423,7 +409,8 @@ Page({
         if (!res.confirm) {
           return;
         }
-        request({ url: '/admin/address/delete', method: 'POST', data: { addressId: address.id } })
+        addressForm
+          .remove(address.id)
           .then(() => this.loadAddresses(this.data.selectedUser.userId))
           .catch((err) => app.toastError(err));
       },

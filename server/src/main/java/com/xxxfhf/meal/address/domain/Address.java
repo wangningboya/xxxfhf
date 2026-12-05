@@ -12,7 +12,7 @@ import com.xxxfhf.meal.audit.domain.AuditEntity;
  * 自取单不涉及地址，也就不涉及区域。
  *
  * 继承 {@link AuditEntity}：除「谁建的、谁改的」留痕外，created_at 还是待确认队列的
- * 排序依据（先来先审），所以它同时是业务字段（N-27）。
+ * 排序依据（v3.82 起为最新在前）与「挂了多久」的判断依据，所以它同时是业务字段（N-27）。
  */
 @TableName("address")
 public class Address extends AuditEntity {

@@ -36,6 +36,7 @@ function buildCan(permissions) {
     prep: has('prep.view'),
     audit: has('user.audit'),
     users: has('user.address') || has('user.view'),
+    address: has('user.address'),
     regions: has('region.manage'),
     combos: has('combo.manage'),
     dishes: has('dish.manage'),
