@@ -300,6 +300,10 @@ public class AddressService {
         if (address.getId() != null && !cmd.userId().equals(address.getUserId())) {
             throw BizException.param("不能把地址改到其他用户名下");
         }
+        // 编辑前先记下原状态：商家动手改一条待确认 / 已驳回的地址，等于他也确认过了，
+        // 下面会把 status 一律置 active。操作记录必须补一条「地址通过」，
+        // 否则事后查「这条地址是谁、什么时候放行的」，只有一句「商家修改地址」。
+        String statusBeforeSave = address.getStatus();
         if (address.getId() == null) {
             // 新建的地址一律启用；停用是商家对既有地址的处置，不是新建时的选项
             address.setEnabled(true);
@@ -320,6 +324,13 @@ public class AddressService {
             log.info("商家修改地址 id={} userId={}", address.getId(), cmd.userId());
             auditService.record(AuditActions.TABLE_ADDRESS, address.getId(), AuditActions.ADDRESS_UPDATE,
                     "商家修改地址：" + describe(address));
+            // 编辑把一条「待确认 / 已驳回」的地址变成了可用，等同于一次确认通过：
+            // 补记 approve，让审核流水里能看到「谁放行的」，而不是只剩一条「修改地址」。
+            if (!"active".equals(statusBeforeSave)) {
+                auditService.record(AuditActions.TABLE_ADDRESS, address.getId(), AuditActions.ADDRESS_APPROVE,
+                        "商家修改地址时确认通过（原状态：" + statusText(statusBeforeSave) + "）："
+                                + describe(address));
+            }
         }
         return address;
     }
@@ -568,6 +579,21 @@ public class AddressService {
         if (!contentSecurity.pass(userId, openid, content)) {
             throw BizException.param(message);
         }
+    }
+
+    /**
+     * 审核状态的中文名，只给操作记录用。
+     *
+     * <p>不查字典：字典是给前端显示订单状态用的，地址审核状态目前只有三个值，
+     * 在这里写死比多引一层依赖清楚。
+     */
+    private static String statusText(String status) {
+        return switch (status == null ? "" : status) {
+            case "pending" -> "待确认";
+            case "rejected" -> "已驳回";
+            case "active" -> "已通过";
+            default -> "未记录";
+        };
     }
 
     /** 操作记录里指代一条地址：区域 + 门牌 + 联系人，够认出是哪条 */
