@@ -20,6 +20,20 @@ import java.util.List;
 @TableName(value = "`order`", autoResultMap = true)
 public class Order {
 
+    /**
+     * wrapper 写 JSON 列时必须带的映射参数。
+     *
+     * <p>实体字段上标了 {@code @TableField(typeHandler = ...)} 只管 {@code insert} /
+     * {@code update(entity, ...)}；{@code Wrappers.lambdaUpdate().set(Order::getXxx, obj)}
+     * 走的是「值 → Object → UnknownTypeHandler → ObjectTypeHandler」那条路，
+     * 不认实体上的 typeHandler。拿它去写 JSON 列，MySQL 驱动会按 Java 序列化处理，
+     * 自定义类型（如 {@link CancelRequest} 这个 record）当场抛 {@code NotSerializableException}。
+     *
+     * <p>用法：{@code .set(Order::getCancelRequest, value, Order.JSON_TYPE_HANDLER)}
+     */
+    public static final String JSON_TYPE_HANDLER =
+            "typeHandler=com.baomidou.mybatisplus.extension.handlers.Jackson3TypeHandler";
+
     @TableId(type = IdType.AUTO)
     private Long id;
 

@@ -40,7 +40,11 @@
         @keyup.enter="reload"
         @clear="reload"
       />
-      <el-checkbox v-model="cancelOnly" @change="reload">只看有取消申请</el-checkbox>
+      <!-- 申请取消的单要一眼能挑出来：以前只有「收款」列下一行灰字，扫一遍就漏掉了。
+           数量来自列表接口的 total（连库算，与工作台「待处理取消申请」同一口径） -->
+      <el-button :type="cancelOnly ? 'warning' : ''" plain @click="toggleCancelOnly">
+        待处理申请（{{ pendingCancelCount }}）
+      </el-button>
       <el-button @click="reload">查询</el-button>
       <div class="toolbar-right">
         <el-button v-if="auth.has('order.accept')" @click="proxyVisible = true">代客下单</el-button>
@@ -126,12 +130,24 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="取消申请" width="176">
+        <template #default="{ row }">
+          <template v-if="row.order.cancelRequested">
+            <el-tag type="warning" size="small">申请取消</el-tag>
+            <div class="cancel-reason" :title="row.order.cancelRequest?.reason || '未填原因'">
+              {{ row.order.cancelRequest?.reason || '未填原因' }}
+            </div>
+            <!-- 拖了多久要写出来：只标「申请中」，商家无法判断哪单已经在等第两天 -->
+            <div class="muted">已等 {{ waitedLabel(row.order.cancelRequestedAt) }}</div>
+          </template>
+          <span v-else class="muted">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="收款" width="120">
         <template #default="{ row }">
           <el-tag :type="payType(row.order)" size="small" effect="plain">
             {{ row.order.payStatusLabel }}
           </el-tag>
-          <div v-if="row.order.cancelRequested" class="muted">有取消申请</div>
         </template>
       </el-table-column>
       <el-table-column label="取餐码" width="90" align="center">
@@ -635,8 +651,10 @@ const status = ref('');
 /** 收款状态筛选（v1.53）：工作台「待核对收款 / 待退款」两个待办点进来时带参数落在这里 */
 const payStatus = ref('');
 const keyword = ref('');
-/** 只看有取消申请的单：勾上时不限供餐日，专门用来捞漏处理的退订 */
+/** 只看有取消申请的单：打开时不限供餐日，专门用来捞漏处理的退订 */
 const cancelOnly = ref(false);
+/** 工具栏按钮上的数量：待处理取消申请总数（不限供餐日，与工作台「待处理取消申请」同口径） */
+const pendingCancelCount = ref(0);
 const rows = ref([]);
 const total = ref(0);
 const page = ref(1);
@@ -779,16 +797,67 @@ function load() {
     .then((result) => {
       rows.value = (result && result.list) || [];
       total.value = (result && result.total) || 0;
+      // 正在筛申请单时，total 本身就是待处理数，不必再发一次请求
+      if (cancelOnly.value) {
+        pendingCancelCount.value = total.value;
+      }
     })
     .catch(() => {})
     .finally(() => {
       loading.value = false;
+      // 处理掉一单后按钮上的数要跟着减，所以每次重新查询都刷新一次（pageSize=1，只取 total）
+      if (!cancelOnly.value) {
+        loadPendingCancelCount();
+      }
     });
 }
 
 function reload() {
   page.value = 1;
   load();
+}
+
+/** 工具栏按钮：点一下只看申请单，再点一下回到全部（原来的勾选框换成带数量的按钮） */
+function toggleCancelOnly() {
+  cancelOnly.value = !cancelOnly.value;
+  reload();
+}
+
+function loadPendingCancelCount() {
+  http
+    .get('/admin/order/list', { params: { cancelRequested: true, page: 1, pageSize: 1 } })
+    .then((result) => {
+      pendingCancelCount.value = (result && result.total) || 0;
+    })
+    .catch(() => {});
+}
+
+/**
+ * 申请已经等了多久。
+ *
+ * <p>只显示「申请中」看不出轻重缓急：拖到第二天的单和刚提交的单长得一样，
+ * 而超时自动同意是按小时走的。这里只做展示，判定仍在服务端。
+ */
+function waitedLabel(value) {
+  if (!value) {
+    return '—';
+  }
+  const at = new Date(String(value).replace(' ', 'T')).getTime();
+  if (Number.isNaN(at)) {
+    return '—';
+  }
+  const minutes = Math.floor((Date.now() - at) / 60000);
+  if (minutes < 0) {
+    return '—';
+  }
+  if (minutes < 60) {
+    return minutes + ' 分钟';
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return hours + ' 小时';
+  }
+  return Math.floor(hours / 24) + ' 天 ' + (hours % 24) + ' 小时';
 }
 
 function onSelectionChange(selection) {
@@ -1315,6 +1384,16 @@ onMounted(() => {
 .remark-text {
   color: #a86b00;
   word-break: break-all;
+}
+
+/* 申请原因：一行省略，完整原因悬停看 title —— 列宽固定，长原因不能把表格撑开 */
+.cancel-reason {
+  margin: 3px 0 2px;
+  font-size: 12px;
+  color: #b88230;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sums {

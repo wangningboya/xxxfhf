@@ -744,7 +744,9 @@ public class OrderService {
         CancelRequest request = new CancelRequest(trimmedReason, appliedAt, null, null, null, null);
         int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                 .set(Order::getCancelRequested, true)
-                .set(Order::getCancelRequest, request)
+                // 必须带 JSON_TYPE_HANDLER：wrapper 的 set 不走实体字段上的 typeHandler，
+                // 少了它 CancelRequest（record）会被 MySQL 驱动当 Serializable 序列化而报错
+                .set(Order::getCancelRequest, request, Order.JSON_TYPE_HANDLER)
                 .set(Order::getCancelRequestedAt, appliedAt)
                 .eq(Order::getId, orderId)
                 .eq(Order::getCancelRequested, false));

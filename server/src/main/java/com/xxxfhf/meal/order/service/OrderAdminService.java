@@ -1332,7 +1332,8 @@ public class OrderAdminService {
             int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                     .set(Order::getStatus, OrderTransition.CANCEL_APPROVED.target())
                     .set(Order::getCancelRequested, false)
-                    .set(Order::getCancelRequest, handled)
+                    // 少了 JSON_TYPE_HANDLER，CancelRequest 会被 MySQL 驱动当 Serializable 序列化而报错
+                    .set(Order::getCancelRequest, handled, Order.JSON_TYPE_HANDLER)
                     .set(Order::getCancelRequestedAt, null)
                     .eq(Order::getId, orderId)
                     .in(Order::getStatus, OrderTransition.CANCEL_APPROVED.fromStatuses())
@@ -1359,7 +1360,8 @@ public class OrderAdminService {
         } else {
             int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                     .set(Order::getCancelRequested, false)
-                    .set(Order::getCancelRequest, handled)
+                    // 同上：写 JSON 列的 wrapper set 必须显式带 typeHandler
+                    .set(Order::getCancelRequest, handled, Order.JSON_TYPE_HANDLER)
                     .set(Order::getCancelRequestedAt, null)
                     .eq(Order::getId, orderId)
                     .eq(Order::getCancelRequested, true));
