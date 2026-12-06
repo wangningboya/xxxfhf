@@ -54,6 +54,13 @@ public class ConfigController {
     private static final int CEIL_ITEM_KINDS = ConfigKey.ORDER_MAX_ITEM_KINDS_DEFAULT;
     private static final int CEIL_QTY_PER_ITEM = ConfigKey.ORDER_MAX_QTY_PER_ITEM_DEFAULT;
     private static final int CEIL_QTY_TOTAL = ConfigKey.ORDER_MAX_QTY_TOTAL_DEFAULT;
+    /**
+     * 每人每天最多几单的上限。
+     *
+     * <p>与上面几个 CEIL_* 不同，这里**不等于默认值**（3）：本项要求商家能自由上下调，
+     * 99 只是防手滑填成 999 的顶。默认值与上限解耦是这一项的需求，别改回 `*_DEFAULT`。
+     */
+    private static final int CEIL_DAILY_ORDER_LIMIT = ConfigKey.USER_DAILY_ORDER_LIMIT_MAX;
     private static final int CEIL_COMBO_DISH_QTY = ConfigKey.COMBO_DISH_MAX_QTY_DEFAULT;
     private static final int CEIL_BATCH = ConfigKey.ORDER_BATCH_LIMIT_DEFAULT;
     private static final int CEIL_INVITE_HOURS = ConfigKey.INVITE_MAX_EXPIRE_HOURS_DEFAULT;
@@ -131,6 +138,8 @@ public class ConfigController {
         requireRange("一单最多几种盒饭", values.get(ConfigKey.ORDER_MAX_ITEM_KINDS), 1, CEIL_ITEM_KINDS);
         requireRange("单个盒饭最多份数", values.get(ConfigKey.ORDER_MAX_QTY_PER_ITEM), 1, CEIL_QTY_PER_ITEM);
         requireRange("一单总份数上限", values.get(ConfigKey.ORDER_MAX_QTY_TOTAL), 1, CEIL_QTY_TOTAL);
+        // 本项上限 99 与默认值 3 解耦：商家可以在 1~99 之间上下调，不受「只能收紧」的限制
+        requireRange("每人每天最多几单", values.get(ConfigKey.USER_DAILY_ORDER_LIMIT), 1, CEIL_DAILY_ORDER_LIMIT);
         requireRange("盒饭内单个菜品份数", values.get(ConfigKey.COMBO_DISH_MAX_QTY), 1, CEIL_COMBO_DISH_QTY);
         requireRange("批量接单/拒单上限", values.get(ConfigKey.ORDER_BATCH_LIMIT), 1, CEIL_BATCH);
         requireRange("邀请码有效期上限", values.get(ConfigKey.INVITE_MAX_EXPIRE_HOURS), 1, CEIL_INVITE_HOURS);

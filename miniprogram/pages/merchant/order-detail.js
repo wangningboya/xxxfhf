@@ -195,8 +195,52 @@ Page({
       .catch((err) => app.toastError(err));
   },
 
+  /**
+   * 接单（v3.86）。
+   *
+   * 份数曾被超时释放的单要重新占份，余量不足时服务端**一行都不写**、只回 `oversell` 明细。
+   * 这里弹框：继续 = 带 `confirmOversell` 重提交（份数如实累加、允许超限量）；
+   * 取消 = 这单不接，停在详情页。
+   */
   onAccept() {
-    this.post('/admin/order/accept', { orderIds: [this.data.orderId] }, '已接单');
+    if (this.data.busy) {
+      return;
+    }
+    this.setData({ busy: true });
+    const orderIds = [this.data.orderId];
+    const submit = (confirmOversell) => request({
+      url: '/admin/order/accept',
+      method: 'POST',
+      data: { orderIds, confirmOversell: !!confirmOversell },
+    });
+    const done = () => {
+      wx.showToast({ title: '已接单', icon: 'success' });
+      this.load();
+    };
+    submit(false)
+      .then((result) => {
+        const oversell = (result && result.oversell) || [];
+        if (!oversell.length) {
+          done();
+          return;
+        }
+        const lines = oversell.map((it) => it.orderNo + '「' + it.name + '」超出 ' + it.shortQty + ' 份');
+        wx.showModal({
+          title: '份数不足',
+          content: lines.join('\n')
+            + '\n\n继续接单将超出限量，份数如实累加，后续新单将无法下单。\n取消则这单不接。',
+          confirmText: '继续接单',
+          cancelText: '取消',
+          success: (res) => {
+            if (!res.confirm) {
+              return;
+            }
+            submit(true).then(done).catch((err) => app.toastError(err));
+          },
+        });
+      })
+      .catch((err) => app.toastError(err))
+      .then(() => this.setData({ busy: false }));
   },
 
   /**

@@ -318,6 +318,48 @@ Page({
     });
   },
 
+  /**
+   * 发起一次接单请求（v3.86）。
+   *
+   * 释放单重新占份时余量可能不够，服务端此时**一行都不写**、只回 `oversell` 明细。
+   * 这里负责弹框：点「继续接单」才带 `confirmOversell` 重提交（份数如实累加、允许超限量），
+   * 点「取消」则 resolve(null) —— 这批一单都没接，列表保持原样，商家可以回列表重勾。
+   */
+  submitAccept(orderIds, confirmOversell) {
+    return request({
+      url: '/admin/order/accept',
+      method: 'POST',
+      data: { orderIds, confirmOversell: !!confirmOversell },
+    }).then((result) => {
+      const oversell = result.oversell || [];
+      if (!oversell.length) {
+        return result;
+      }
+      /*
+       * 明细可能很长（批量上限 20 单 × 多个盒饭），全塞进 content 的小程序弹窗显示不全，
+       * 截前 6 行 + 总项数：商家据此已经能判断要不要继续，剩下的结果在接完之后仍可查。
+       */
+      const lines = oversell.map((it) => it.orderNo + '「' + it.name + '」超出 ' + it.shortQty + ' 份');
+      const more = lines.length > 6 ? '\n…等共 ' + lines.length + ' 项' : '';
+      return new Promise((resolve, reject) => {
+        wx.showModal({
+          title: '份数不足',
+          content: lines.slice(0, 6).join('\n') + more
+            + '\n\n继续接单将超出限量，份数如实累加，后续新单将无法下单。\n取消则这批一单都不接。',
+          confirmText: '继续接单',
+          cancelText: '取消',
+          success: (res) => {
+            if (!res.confirm) {
+              resolve(null);
+              return;
+            }
+            this.submitAccept(orderIds, true).then(resolve).catch(reject);
+          },
+        });
+      });
+    });
+  },
+
   onAccept() {
     const orderIds = Object.keys(this.data.selected);
     if (!orderIds.length) {
@@ -328,8 +370,12 @@ Page({
       return;
     }
     this.setData({ accepting: true });
-    request({ url: '/admin/order/accept', method: 'POST', data: { orderIds } })
+    this.submitAccept(orderIds)
       .then((result) => {
+        // null = 商家在「份数不足」弹框里点了取消：这批一单都没接，不要 reload 把勾选冲掉
+        if (!result) {
+          return;
+        }
         const warnings = result.warnings || [];
         const skipped = result.skipped || [];
         let msg = '已接 ' + (result.accepted || []).length + ' 单';
@@ -351,6 +397,7 @@ Page({
    * 行内快捷接单：不弹确认，点了就接。
    *
    * 接单是这一页最高频的动作，每单都弹窗等于把「点两下」变「点三下」。
+   * **唯一例外是释放单份数不足**（v3.86）—— 那时继续接就会超卖，必须让商家知道。
    * 成功后**就地改这一行**而不是整页 reload —— reload 会把列表清空重拉，
    * 商家刚接到一半就被弹回顶部，几十单的队列根本没法顺序处理。
    */
@@ -371,8 +418,12 @@ Page({
      */
     const id = String(e.currentTarget.dataset.id);
     this.setData({ accepting: true });
-    request({ url: '/admin/order/accept', method: 'POST', data: { orderIds: [id] } })
+    this.submitAccept([id])
       .then((result) => {
+        if (!result) {
+          // 取消超卖确认：这单没接，行保持原样
+          return;
+        }
         const accepted = (result.accepted || []).map(String);
         const warnings = result.warnings || [];
         if (accepted.indexOf(id) >= 0) {

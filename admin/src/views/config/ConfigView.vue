@@ -75,6 +75,10 @@
       </el-form-item>
 
       <el-divider content-position="left">业务限制</el-divider>
+      <el-form-item label="每人每天最多几单">
+        <el-input-number v-model="form.userDailyOrderLimit" :min="1" :max="99" :step="1" />
+        <span class="muted">单。同一供餐日、同一账号最多下几单（<b>取消 / 拒单后名额释放</b>）；代客下单不受限</span>
+      </el-form-item>
       <el-form-item label="一单最多几种盒饭">
         <el-input-number v-model="form.orderMaxItemKinds" :min="1" :max="4" :step="1" />
         <span class="muted">种。达到上限后不能再往购物车加新的盒饭</span>
@@ -161,6 +165,7 @@ const form = ref({
   orderMaxItemKinds: 4,
   orderMaxQtyPerItem: 5,
   orderMaxQtyTotal: 20,
+  userDailyOrderLimit: 3,
   comboDishMaxQty: 99,
   orderBatchLimit: 20,
   inviteMaxExpireHours: 720,
@@ -196,6 +201,7 @@ function load() {
         orderMaxItemKinds: Number(data.orderMaxItemKinds || 4),
         orderMaxQtyPerItem: Number(data.orderMaxQtyPerItem || 5),
         orderMaxQtyTotal: Number(data.orderMaxQtyTotal || 20),
+        userDailyOrderLimit: Number(data.userDailyOrderLimit || 3),
         comboDishMaxQty: Number(data.comboDishMaxQty || 99),
         orderBatchLimit: Number(data.orderBatchLimit || 20),
         inviteMaxExpireHours: Number(data.inviteMaxExpireHours || 720),
@@ -293,6 +299,7 @@ function onSave() {
     orderMaxItemKinds: String(form.value.orderMaxItemKinds ?? 4),
     orderMaxQtyPerItem: String(form.value.orderMaxQtyPerItem ?? 5),
     orderMaxQtyTotal: String(form.value.orderMaxQtyTotal ?? 20),
+    userDailyOrderLimit: String(form.value.userDailyOrderLimit ?? 3),
     comboDishMaxQty: String(form.value.comboDishMaxQty ?? 99),
     orderBatchLimit: String(form.value.orderBatchLimit ?? 20),
     inviteMaxExpireHours: String(form.value.inviteMaxExpireHours ?? 720),

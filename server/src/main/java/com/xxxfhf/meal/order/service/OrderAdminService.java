@@ -18,6 +18,7 @@ import com.xxxfhf.meal.notify.service.NotifyService;
 import com.xxxfhf.meal.order.domain.AddressSnapshot;
 import com.xxxfhf.meal.order.domain.CancelRequest;
 import com.xxxfhf.meal.order.domain.Order;
+import com.xxxfhf.meal.order.domain.OrderItem;
 import com.xxxfhf.meal.order.domain.OrderLogActions;
 import com.xxxfhf.meal.order.domain.OrderStatus;
 import com.xxxfhf.meal.order.domain.OrderStatusLog;
@@ -39,8 +40,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 商家端订单处理：接单、拒单、推进状态、取餐核销、收款与退款、取消审批。
@@ -337,13 +340,21 @@ public class OrderAdminService {
     }
 
     /**
-     * 接单（支持批量）。**不再扣份数** —— 份数在下单时就占住了，这里只确认。
+     * 接单（支持批量）。份数在下单时就占住了，这里通常只确认状态。
      *
-     * 逐单处理，单笔失败不影响其它单：早上一批十几单里有一单状态不对，
-     * 不该让整批都接不了。
+     * <p><b>例外是「份数已被超时释放」的单</b>（{@code stock_released = true}，v3.86）：
+     * 那份份数早被后来的人买走了，接这单必须重新占回来，否则 {@code sold_qty} 与实际要做的
+     * 份数长期不符 —— 而份数正是商家次日凌晨采购备料的依据。
+     *
+     * <p><b>两阶段</b>：先整批只读校验会不会超卖，有超卖且商家没确认过就<b>一行都不写</b>，
+     * 把超卖明细返回给前端弹框；确认后带 {@code confirmOversell=true} 重提交才真正执行。
+     * 这样不会出现「接了一半、剩一半等确认」的中间态，也满足「取消 = 这批一单都不接」。
+     *
+     * <p>逐单处理，单笔失败不影响其它单：早上一批十几单里有一单状态不对，
+     * 不该让整批都接不了。校验阶段已能判定的（不存在 / 申请取消 / 状态不对）进 {@code skipped}。
      */
     @Transactional
-    public AcceptResult accept(Long operatorId, List<Long> orderIds) {
+    public AcceptResult accept(Long operatorId, List<Long> orderIds, boolean confirmOversell) {
         if (orderIds == null || orderIds.isEmpty()) {
             throw BizException.param("请选择要接单的订单");
         }
@@ -352,10 +363,8 @@ public class OrderAdminService {
             throw BizException.param("一次最多接 " + maxBatch + " 单");
         }
 
-        List<String> accepted = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
-        List<String> warnings = new ArrayList<>();
-
+        List<Order> candidates = new ArrayList<>();
         for (Long orderId : orderIds) {
             Order order = orderId == null ? null : orderMapper.selectById(orderId);
             if (order == null) {
@@ -366,31 +375,104 @@ public class OrderAdminService {
                 skipped.add(order.getOrderNo() + "：用户已申请取消，请先批或驳再处理");
                 continue;
             }
+            if (!OrderTransition.ACCEPT.fromStatuses().contains(order.getStatus())) {
+                skipped.add(order.getOrderNo() + "：订单状态已变化");
+                continue;
+            }
+            candidates.add(order);
+        }
+
+        OversellCheck check = checkOversell(candidates);
+        if (!check.items().isEmpty() && !confirmOversell) {
+            // 一行不写：让商家决定「照做」还是「回列表重勾」，而不是先接一半再问他
+            return new AcceptResult(List.of(), skipped, List.of(), check.items());
+        }
+
+        List<String> accepted = new ArrayList<>();
+
+        for (Order order : candidates) {
+            boolean released = Boolean.TRUE.equals(order.getStockReleased());
             // 业务时间戳与流转记录取同一个 now：两处差几毫秒，排查时会以为是两次操作
             LocalDateTime now = LocalDateTime.now();
-            // 允许的起始状态来自转移表，SQL 与校验不再各写一份
-            int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
+            LambdaUpdateWrapper<Order> update = Wrappers.<Order>lambdaUpdate()
                     .set(Order::getStatus, OrderTransition.ACCEPT.target())
-                    .set(Order::getAcceptedAt, now)
-                    .eq(Order::getId, orderId)
+                    .set(Order::getAcceptedAt, now);
+            if (released) {
+                // 占份成功即清标记：清不掉的话，之后拒单时 releaseStock 见 true 直接跳过，份数永久少掉
+                update.set(Order::getStockReleased, false);
+            }
+            update.eq(Order::getId, order.getId())
                     .in(Order::getStatus, OrderTransition.ACCEPT.fromStatuses())
-                    .eq(Order::getCancelRequested, false));
+                    .eq(Order::getCancelRequested, false)
+                    // 释放标记必须与校验时一致：期间被超时任务置过 true，就走不了「不占份」这条
+                    .eq(Order::getStockReleased, released);
+            int affected = orderMapper.update(null, update);
             if (affected == 0) {
                 skipped.add(order.getOrderNo() + "：订单状态已变化");
                 continue;
             }
-            accepted.add(order.getOrderNo());
-            if (Boolean.TRUE.equals(order.getStockReleased())) {
-                warnings.add(order.getOrderNo() + "：份数曾因超时未付款被释放，请确认该盒饭是否还有余量");
+            if (released) {
+                // allowOversell 只有商家确认过的那些单为 true：份数如实累加，允许超过限量
+                orderService.reoccupyStock(order, check.oversellOrderIds().contains(order.getId()));
             }
+            accepted.add(order.getOrderNo());
             statusLogService.record(order.getId(), OrderTransition.ACCEPT.logAction(),
                     order.getStatus(), OrderTransition.ACCEPT.target(), null, now);
             // 通知用户「已接单」。用更新前的对象即可：模板只用到订单号、明细、供餐日这些不变字段
             notifyService.accepted(order);
         }
 
-        log.info("批量接单 操作人={} 成功={} 跳过={}", operatorId, accepted.size(), skipped.size());
-        return new AcceptResult(accepted, skipped, warnings);
+        log.info("批量接单 操作人={} 成功={} 跳过={} 超卖确认={}",
+                operatorId, accepted.size(), skipped.size(), confirmOversell);
+        return new AcceptResult(accepted, skipped, List.of(), List.of());
+    }
+
+    /**
+     * 只读校验：这批单里有哪些「释放单重新占份会超出限量」，各差几份。
+     *
+     * <p>同一批里可能有多张释放单指向同一盒饭，所以要<b>按批累计</b>已经算进去的份数 ——
+     * 每单都拿库里的 {@code sold_qty} 去比，会漏掉「单独看都不超、加起来超了」的情况。
+     *
+     * <p>不限量的盒饭（{@code limit_qty} 为空）永远不算超卖。
+     */
+    private OversellCheck checkOversell(List<Order> candidates) {
+        List<OversellItem> items = new ArrayList<>();
+        Set<Long> oversellOrderIds = new HashSet<>();
+        Map<String, Integer> remainCache = new HashMap<>();
+        Map<String, Integer> pending = new HashMap<>();
+
+        for (Order order : candidates) {
+            if (!Boolean.TRUE.equals(order.getStockReleased())
+                    || order.getItems() == null || order.getItems().isEmpty()) {
+                continue;
+            }
+            for (OrderItem item : order.getItems()) {
+                int qty = item.qtyOrZero();
+                if (qty <= 0) {
+                    continue;
+                }
+                String key = order.getServeDate() + "|" + item.comboId();
+                if (!remainCache.containsKey(key)) {
+                    remainCache.put(key, orderService.remainQty(order.getServeDate(), item.comboId()));
+                }
+                Integer remain = remainCache.get(key);
+                int already = pending.getOrDefault(key, 0);
+                if (remain != null) {
+                    int available = remain - already;
+                    if (available < qty) {
+                        int shortQty = qty - Math.max(available, 0);
+                        items.add(new OversellItem(order.getOrderNo(), item.name(), shortQty));
+                        oversellOrderIds.add(order.getId());
+                    }
+                }
+                pending.put(key, already + qty);
+            }
+        }
+        return new OversellCheck(items, oversellOrderIds);
+    }
+
+    /** @param items 超卖明细，逐行「订单号 + 盒饭 + 差几份」 */
+    private record OversellCheck(List<OversellItem> items, Set<Long> oversellOrderIds) {
     }
 
     /**
@@ -1512,17 +1594,28 @@ public class OrderAdminService {
     public record PrintInfo(int printedPages, int totalPages, String printState, String lastPrintedAt) {
     }
 
+    /** @param skipped 形如「单号：原因」，直接展示给商家，不必再翻译一遍 */
+    public record RejectResult(List<String> rejected, List<String> skipped) {
+    }
+
+    /**
+     * @param orderNo  订单号
+     * @param name     盒饭名称（下单时的快照名）
+     * @param shortQty 超出限量的份数，至少 1
+     */
+    public record OversellItem(String orderNo, String name, int shortQty) {
+    }
+
     /**
      * 批量接单结果。
      *
      * @param accepted 成功的订单号
      * @param skipped  跳过的原因（某一单状态不对不该拖垮整批）
-     * @param warnings 成功但有风险提示的单（份数曾被超时释放）
+     * @param warnings 已不再产出（v3.86 起释放单改为重新占份 + 超卖确认），保留字段兼容旧前端
+     * @param oversell 非空 = 提交前校验发现超卖、**一单都没接**；前端据此弹二次确认，
+     *                 确认后带 {@code confirmOversell=true} 重提交。逐行「订单号 + 盒饭 + 差几份」
      */
-    /** @param skipped 形如「单号：原因」，直接展示给商家，不必再翻译一遍 */
-    public record RejectResult(List<String> rejected, List<String> skipped) {
-    }
-
-    public record AcceptResult(List<String> accepted, List<String> skipped, List<String> warnings) {
+    public record AcceptResult(List<String> accepted, List<String> skipped, List<String> warnings,
+                               List<OversellItem> oversell) {
     }
 }

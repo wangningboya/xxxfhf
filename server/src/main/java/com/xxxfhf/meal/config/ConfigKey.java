@@ -95,6 +95,26 @@ public final class ConfigKey {
     public static final String ORDER_MAX_QTY_TOTAL = "orderMaxQtyTotal";
     public static final int ORDER_MAX_QTY_TOTAL_DEFAULT = 20;
 
+    /**
+     * 每人每天（按**供餐日**）最多创建几个订单。
+     *
+     * <p>上面三道闸都只压得住一单之内的量：4 种 × 5 份 = 20 份一单，连开 10 单就是 200 份，
+     * 每一单都合规却能把当日库存占光。这一项补的是「人」这一维度。
+     *
+     * <p><b>计数口径</b>：同一 {@code user_id} + 同一 {@code serve_date}，状态属于
+     * {@code OrderQuery.DAILY_COUNT_STATUSES}（待接单 / 已接单 / 待取餐 / 已完成）。
+     * 取消与拒单不计，名额立刻释放 —— 下错单取消后还能重下。
+     *
+     * <p>代客下单不受本项约束，与三道份数闸同一处理。
+     *
+     * <p><b>与上面三项的区别</b>：本项上限 {@link #USER_DAILY_ORDER_LIMIT_MAX}（99）
+     * **不等于默认值**（3），商家可自由上下调，不需要改代码。
+     */
+    public static final String USER_DAILY_ORDER_LIMIT = "userDailyOrderLimit";
+    public static final int USER_DAILY_ORDER_LIMIT_DEFAULT = 3;
+    /** 可填上限：与默认值解耦，不沿用「上限 = 默认值」的旧惯例 */
+    public static final int USER_DAILY_ORDER_LIMIT_MAX = 99;
+
     /** 盒饭里单个菜品的份数上限（例汤 2 份是常态，这里防的是误填 200 份） */
     public static final String COMBO_DISH_MAX_QTY = "comboDishMaxQty";
     public static final int COMBO_DISH_MAX_QTY_DEFAULT = 99;

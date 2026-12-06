@@ -132,7 +132,7 @@ public class OrderService {
     /**
      * 创建订单。
      *
-     * 顺序：幂等检查 → 日期与截单 → 明细与规格 → 地址或自取时段 → 金额 → 占份 → 建单。
+     * 顺序：幂等检查 → 日期与截单 → 每日单数 → 明细与规格 → 地址或自取时段 → 金额 → 占份 → 建单。
      * 占份放在最后一步之前，是因为前面的校验失败不该先占住别人的份数。
      */
     @Transactional
@@ -152,7 +152,8 @@ public class OrderService {
      *    商家在电话里已经和顾客确认过送哪，拦死等于用系统规则否定线下判断；
      *    放行会在时间轴留一条「商家强制下单：<原因>」，事后能复盘。
      * 4. **不卡份数**（{@code proxy=true}）—— 三种份数上限（几种 / 每种几份 / 一单总份数）
-     *    全部不校验。团餐一单几十份是正常需求，数量由商家对着电话自己把关；
+     *    与「每人每天最多几单」全部不校验。团餐一单几十份、一天替同一个人下好几单
+     *    都是正常需求，数量由商家对着电话自己把关；
      *    系统只兜住当日剩余份数这一条物理约束。
      *
      * 停业、限量、菜单发布状态一概照旧校验 —— 这几条是「有没有得卖」，与谁来下单无关。
@@ -203,6 +204,23 @@ public class OrderService {
         }
         if (clock.isClosed(serveDate)) {
             throw BizException.conflict("该供餐日门店暂停供应");
+        }
+
+        // 每人每天（按供餐日）最多几单：代客下单不受限，与三道份数闸同一处理。
+        // 放在份数校验之前 —— 单数超限是更外层的原因，同时超限时不该先报「一单最多 5 份」；
+        // 也必须在幂等检查之后：重复提交（双击）要返回原单，不能被自己刚下的那一单挤掉。
+        if (!proxy) {
+            int dailyLimit = configService.getPositiveInt(
+                    ConfigKey.USER_DAILY_ORDER_LIMIT, ConfigKey.USER_DAILY_ORDER_LIMIT_DEFAULT);
+            Long used = orderMapper.selectCount(Wrappers.<Order>lambdaQuery()
+                    .eq(Order::getUserId, userId)
+                    .eq(Order::getServeDate, serveDate)
+                    .in(Order::getStatus, OrderQuery.DAILY_COUNT_STATUSES));
+            // selectCount 生产上不会返回 null；单测里 Mockito 默认返回 null，兜一层免得拆箱 NPE
+            long counted = used == null ? 0L : used;
+            if (counted >= dailyLimit) {
+                throw BizException.param("每人每天最多 " + dailyLimit + " 单，当前已下 " + counted + " 单");
+            }
         }
 
         List<OrderItem> items = buildItems(serveDate, cmd.items(), proxy);
@@ -484,6 +502,68 @@ public class OrderService {
             int affected = menuMapper.occupy(serveDate, item.comboId(), item.qtyOrZero());
             if (affected == 0) {
                 throw BizException.conflict("「" + item.name() + "」已售罄，请调整份数后重试");
+            }
+        }
+    }
+
+    /**
+     * 某盒饭在某供餐日的**可售剩余**（v3.86）。
+     *
+     * <p>只服务于「接释放单前算会不会超卖」这一件事：{@code null} 表示该盒饭不限量，
+     * 永远不算超卖；{@code 0} 表示已售罄（含菜单行不存在，此时也占不了份）。
+     *
+     * <p>这是**只读判断**，真正的占份仍然走 {@code occupy} 的条件更新 ——
+     * 两个商家同时接同一单的释放份数时，靠先查后改一定会有一个看起来「没超卖」。
+     */
+    public Integer remainQty(LocalDate serveDate, Long comboId) {
+        DailyMenu menu = menuMapper.selectOne(Wrappers.<DailyMenu>lambdaQuery()
+                .eq(DailyMenu::getServeDate, serveDate)
+                .eq(DailyMenu::getComboId, comboId)
+                .last("LIMIT 1"));
+        if (menu == null) {
+            return 0;
+        }
+        if (menu.getLimitQty() == null) {
+            return null;
+        }
+        int sold = menu.getSoldQty() == null ? 0 : menu.getSoldQty();
+        return Math.max(menu.getLimitQty() - sold, 0);
+    }
+
+    /**
+     * 接单时对「份数已被超时释放」的单**重新占份**（v3.86）。
+     *
+     * <p>份数不只是下单闸门，它还是商家次日凌晨采购备料的依据。释放出去的那份已经被别人
+     * 买走了，这单再接回来就必须把份数加回去，否则 {@code sold_qty} 与实际要做的份数长期不符。
+     *
+     * <p>{@code allowOversell=false} 时按限量校验，占不到直接 409 —— 那种情况只可能是
+     * 「校验之后、执行之前」又被别的订单抢走，让商家重提交一次（重提交会看到超卖弹框）。
+     * {@code allowOversell=true} 表示商家已经在弹框里确认过，份数如实累加、允许超过限量。
+     *
+     * <p>与状态变更同事务：调用方必须在同一个 {@code @Transactional} 里，
+     * 否则会出现「接了单、份数没加上」。
+     */
+    public void reoccupyStock(Order order, boolean allowOversell) {
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            return;
+        }
+        for (OrderItem item : order.getItems()) {
+            int qty = item.qtyOrZero();
+            if (qty <= 0) {
+                continue;
+            }
+            int affected = allowOversell
+                    ? menuMapper.occupyForced(order.getServeDate(), item.comboId(), qty)
+                    : menuMapper.occupy(order.getServeDate(), item.comboId(), qty);
+            if (affected == 0) {
+                if (allowOversell) {
+                    // 菜单行已不存在（换菜 / 删档），份数加不上去。接单不因此失败，但要留痕
+                    log.warn("重新占份失败：菜单行不存在 serveDate={} comboId={} orderNo={}",
+                            order.getServeDate(), item.comboId(), order.getOrderNo());
+                } else {
+                    throw BizException.conflict(
+                            "「" + item.name() + "」份数刚被其他订单占用，请重新提交");
+                }
             }
         }
     }

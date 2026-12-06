@@ -153,7 +153,8 @@ public class OrderAdminController {
     @RequirePerm(Perms.ORDER_ACCEPT)
     public ApiResponse<OrderAdminService.AcceptResult> accept(@Valid @RequestBody AcceptRequest request) {
         return ApiResponse.ok(orderAdminService.accept(
-                UserContext.userId(), request.orderIds()));
+                UserContext.userId(), request.orderIds(),
+                Boolean.TRUE.equals(request.confirmOversell())));
     }
 
     /**
@@ -330,8 +331,14 @@ public class OrderAdminController {
                 Boolean.TRUE.equals(request.force())));
     }
 
+    /**
+     * @param confirmOversell 商家已在「份数不足」弹框里点了继续（v3.86）。首次提交不传；
+     *                        {@code accept} 返回非空 {@code oversell} 时说明一单都没接，
+     *                        确认后带 {@code true} 重提交才真正执行、并允许 {@code sold_qty} 超过限量
+     */
     public record AcceptRequest(
-            @NotEmpty(message = "请选择要接单的订单") List<Long> orderIds) {
+            @NotEmpty(message = "请选择要接单的订单") List<Long> orderIds,
+            Boolean confirmOversell) {
     }
 
     /**

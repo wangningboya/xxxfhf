@@ -931,10 +931,40 @@ function postAdvance(row, target) {
     .catch(() => {});
 }
 
-function onAccept(row) {
-  http
-    .post('/admin/order/accept', { orderIds: [row.order.orderId] })
+/**
+ * 提交接单（v3.86）。
+ *
+ * 份数曾被超时释放的单要重新占份，余量不足时服务端**一行都不写**、只回 `oversell` 明细。
+ * 这里弹确认框：确认后带 `confirmOversell` 重提交（份数如实累加、允许超限量），
+ * 取消则 resolve(null) —— 这批一单都没接，调用方不要刷新列表、别把勾选冲掉。
+ */
+function submitAccept(orderIds, confirmOversell = false) {
+  return http
+    .post('/admin/order/accept', { orderIds, confirmOversell })
     .then((result) => {
+      const oversell = (result && result.oversell) || [];
+      if (!oversell.length) {
+        return result;
+      }
+      const lines = oversell.map((it) => it.orderNo + '「' + it.name + '」超出 ' + it.shortQty + ' 份');
+      return ElMessageBox.confirm(
+        lines.join('\n')
+          + '\n\n继续接单将超出限量，份数如实累加，后续新单将无法下单；取消则这批一单都不接。',
+        '份数不足',
+        { confirmButtonText: '继续接单', cancelButtonText: '取消', type: 'warning' },
+      )
+        .then(() => submitAccept(orderIds, true))
+        // 取消 / 点 × 关闭都会 reject：转成 null，调用方据此跳过结果提示
+        .catch(() => null);
+    });
+}
+
+function onAccept(row) {
+  submitAccept([row.order.orderId])
+    .then((result) => {
+      if (!result) {
+        return;
+      }
       if (result.warnings && result.warnings.length) {
         ElMessageBox.alert(result.warnings.join('\n'), '已接单但需注意', { type: 'warning' })
           // 点 × 关闭提示框会 reject，需接住避免全局兜底误报"未知错误"
@@ -957,9 +987,11 @@ function onBatchAccept() {
     return;
   }
   accepting.value = true;
-  http
-    .post('/admin/order/accept', { orderIds })
+  submitAccept(orderIds)
     .then((result) => {
+      if (!result) {
+        return;
+      }
       const accepted = (result.accepted || []).length;
       const skipped = result.skipped || [];
       // 一单都没接成时不能弹「已接单 0 单」：改成把跳过原因列出来，别让绿色提示造成「已经接完了」的错觉

@@ -38,6 +38,18 @@ public final class OrderQuery {
      */
     public static final Set<String> CANCEL_SCAN_STATUSES = Set.of(OrderStatus.PENDING_ACCEPT, OrderStatus.ACCEPTED);
 
+    /**
+     * 「每人每天最多几单」的计数口径：**占着份数的单**。
+     *
+     * <p>与 {@link OrderStatus#holdsStock(String)} 同一口径（非取消、非拒单）：
+     * 待接单也算，下单即占名额 —— 否则「下一单就取消」可以无限刷，这道闸就形同虚设。
+     * 取消 / 拒单后名额立刻释放，用户下错单还能重下。
+     *
+     * <p>写成白名单而不是排除法：将来新增一种状态，默认不计入，而不是被当成「和以前一样」。
+     */
+    public static final Set<String> DAILY_COUNT_STATUSES = Set.of(
+            OrderStatus.PENDING_ACCEPT, OrderStatus.ACCEPTED, OrderStatus.READY, OrderStatus.COMPLETED);
+
     /** 单次扫描上限：300 单/天的量级，200 条足够；设上限是防止某次积压把内存撑爆。 */
     public static final int SCAN_BATCH_LIMIT = 200;
 

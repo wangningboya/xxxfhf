@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -132,6 +133,36 @@ class ConfigControllerTest {
         controller.save(single(ConfigKey.PACKAGE_COST, "0"));
 
         verify(configService).setAll(any());
+    }
+
+    @Test
+    void zeroDailyOrderLimitIsRejected() {
+        // 0 不是「关闭限制」而是「谁都下不了单」：读取侧虽然会夹到 1，
+        // 但与其让商家看到「已保存」却发现只能下一单，不如当场拒掉
+        assertThatThrownBy(() -> controller.save(single(ConfigKey.USER_DAILY_ORDER_LIMIT, "0")))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("每人每天最多几单必须在 1 ~ 99 之间");
+
+        verify(configService, never()).setAll(any());
+    }
+
+    @Test
+    void dailyOrderLimitOverCeilingIsRejected() {
+        // 上限 99 是防手滑填成 999 的顶，不是默认值 3 —— 这一项允许往上调
+        assertThatThrownBy(() -> controller.save(single(ConfigKey.USER_DAILY_ORDER_LIMIT, "100")))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("每人每天最多几单必须在 1 ~ 99 之间");
+
+        verify(configService, never()).setAll(any());
+    }
+
+    @Test
+    void dailyOrderLimitBoundariesAreAccepted() {
+        // 下限 1 与上限 99 都是合法值；默认值 3 只是初始值，两端都要能存进去
+        controller.save(single(ConfigKey.USER_DAILY_ORDER_LIMIT, "1"));
+        controller.save(single(ConfigKey.USER_DAILY_ORDER_LIMIT, "99"));
+
+        verify(configService, times(2)).setAll(any());
     }
 
     private static Map<String, String> values(String... keyValuePairs) {
