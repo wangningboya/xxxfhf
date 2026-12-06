@@ -1,6 +1,6 @@
 <view class="page">
   <view class="card">
-    <view class="card-title">店铺</view>
+    <view class="card-title">店铺信息</view>
     <view class="field">
       <text class="field-label">名称</text>
       <input class="field-input" value="{{config.shopName}}" data-field="shopName" placeholder="店铺名称" placeholder-class="ph" bindinput="onInput" />
@@ -17,47 +17,42 @@
       <text class="field-label">联系电话</text>
       <input class="field-input" value="{{config.shopPhone}}" data-field="shopPhone" type="text" placeholder="用户可一键拨打，留空则不显示" placeholder-class="ph" bindinput="onInput" />
     </view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">供餐与截单</view>
     <view class="field">
       <text class="field-label">供餐时段</text>
       <input class="field-input" value="{{config.serveTimeText}}" data-field="serveTimeText" placeholder="如 午饭前" placeholder-class="ph" bindinput="onInput" />
     </view>
-  </view>
-
-  <view class="card">
-    <view class="card-title">下单规则</view>
     <picker mode="time" value="{{config.cutoffTime}}" bindchange="onTimeChange">
       <view class="field">
         <text class="field-label">截单时间</text>
         <text class="field-input">{{config.cutoffTime || '请选择'}} ▾</text>
       </view>
     </picker>
+    <view class="note">供餐日的前一天这个点截止下单，全局一套</view>
     <view class="field">
-      <text class="field-label">配送费(元)</text>
-      <input class="field-input" type="digit" value="{{deliveryFeeYuan}}" placeholder="0.00" placeholder-class="ph" bindinput="onFeeInput" />
-    </view>
-    <view class="field">
-      <text class="field-label">释放分钟</text>
+      <text class="field-label">未付款释放</text>
       <input class="field-input" type="number" value="{{config.prepayReleaseMinutes}}" data-field="prepayReleaseMinutes" placeholder="30" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">分钟</text>
     </view>
     <view class="note">超过该分钟数仍未确认收款，订单份数会被释放（订单仍保留）</view>
     <view class="field">
-      <text class="field-label">取消超时(小时)</text>
+      <text class="field-label">取消申请超时</text>
       <input class="field-input" type="number" value="{{config.cancelRequestTimeoutHours}}" data-field="cancelRequestTimeoutHours" placeholder="2" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">小时</text>
     </view>
     <view class="note">截单后用户申请退订，超过这么久还没处理就按同意自动取消。填 0 关闭，只能人工处理</view>
-  </view>
-
-  <view class="card">
-    <view class="card-title">自取时段</view>
     <textarea
-      class="slots"
+      class="slots slots-inline"
       value="{{slotsText}}"
-      placeholder="一行一个，例如：&#10;11:00-11:30&#10;11:30-12:00"
+      placeholder="自取时段，一行一个，例如：&#10;11:00-11:30&#10;11:30-12:00"
       placeholder-class="ph"
       maxlength="500"
       bindinput="onSlotsInput"
     />
-    <view class="note">全局一套，所有供餐日通用；不限每个时段的份数</view>
+    <view class="note">自取单必须选一个时段；不限每个时段的份数，只做登记与备菜分组</view>
   </view>
 
   <view class="card">
@@ -74,21 +69,78 @@
   </view>
 
   <view class="card">
-    <view class="card-title">通知模板</view>
-    <textarea
-      class="slots"
-      value="{{templatesText}}"
-      placeholder='填写后才有通知，留 {} 表示不发。例如 {"newOrder":{"templateId":"模板ID"}}'
-      placeholder-class="ph"
-      maxlength="4000"
-      bindinput="onTemplatesInput"
-    />
-    <view class="note">订阅消息模板 JSON。模板 ID 要先去微信公众平台申请；填错会导致通知不发但不报错</view>
+    <view class="card-title">配送与收款</view>
+    <view class="field">
+      <text class="field-label">配送费</text>
+      <input class="field-input" type="digit" value="{{deliveryFeeYuan}}" placeholder="0.00" placeholder-class="ph" bindinput="onFeeInput" />
+      <text class="unit">元</text>
+    </view>
+    <view class="note">0 表示免配送费</view>
+    <view class="field">
+      <text class="field-label">包装成本</text>
+      <input class="field-input" type="digit" value="{{packageCostYuan}}" placeholder="0.80" placeholder-class="ph" bindinput="onPackageFeeInput" />
+      <text class="unit">元/份</text>
+    </view>
+    <view class="note">餐盒与打包袋，只在算毛利时扣掉，<text class="em">不向用户收费</text>。填 0 表示不核算包装；改完刷新「盒饭管理」即可看到</view>
   </view>
 
   <view class="card">
-    <view class="card-title">收款方式</view>
-    <view class="note">线下转账或现金，小程序内不展示收款码。转账账号请线下告知用户；现金在取餐或送达时当面收。</view>
+    <view class="card-title">业务限制</view>
+    <view class="field">
+      <text class="field-label long">每人每天最多几单</text>
+      <input class="field-input" type="number" value="{{config.userDailyOrderLimit}}" data-field="userDailyOrderLimit" placeholder="3" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">单</text>
+    </view>
+    <view class="note">同一供餐日、同一账号最多下几单；<text class="em">取消 / 拒单后名额释放</text></view>
+    <view class="field">
+      <text class="field-label long">一单最多几种盒饭</text>
+      <input class="field-input" type="number" value="{{config.orderMaxItemKinds}}" data-field="orderMaxItemKinds" placeholder="4" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">种</text>
+    </view>
+    <view class="note">达到上限后不能再往购物车加新的盒饭</view>
+    <view class="field">
+      <text class="field-label long">单个盒饭最多份数</text>
+      <input class="field-input" type="number" value="{{config.orderMaxQtyPerItem}}" data-field="orderMaxQtyPerItem" placeholder="5" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">份</text>
+    </view>
+    <view class="note">同一种盒饭一次最多点几份</view>
+    <view class="field">
+      <text class="field-label long">一单总份数上限</text>
+      <input class="field-input" type="number" value="{{config.orderMaxQtyTotal}}" data-field="orderMaxQtyTotal" placeholder="20" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">份</text>
+    </view>
+    <view class="note">所有盒饭份数之和，超出时以总份数优先</view>
+    <view class="field">
+      <text class="field-label long">盒饭内菜品份数</text>
+      <input class="field-input" type="number" value="{{config.comboDishMaxQty}}" data-field="comboDishMaxQty" placeholder="99" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">份</text>
+    </view>
+    <view class="note">配置盒饭组成时，单个菜品最多填几份</view>
+    <view class="field">
+      <text class="field-label long">批量接单/拒单上限</text>
+      <input class="field-input" type="number" value="{{config.orderBatchLimit}}" data-field="orderBatchLimit" placeholder="20" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">单</text>
+    </view>
+    <view class="note">一次最多勾多少单一起接单或拒单</view>
+    <view class="field">
+      <text class="field-label long">邀请码有效期上限</text>
+      <input class="field-input" type="number" value="{{config.inviteMaxExpireHours}}" data-field="inviteMaxExpireHours" placeholder="720" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">小时</text>
+    </view>
+    <view class="note">720 = 30 天，生成的邀请码不能超过这个有效期</view>
+    <view class="note">以上各项即时生效，无需重启。<text class="em">代客下单不受份数与单数限制</text>，只受当日剩余份数约束。</view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">对账与结账</view>
+    <view class="field">
+      <text class="field-label long">结账最晚可到</text>
+      <input class="field-input" type="number" value="{{config.financeCloseAheadDays}}" data-field="financeCloseAheadDays" placeholder="0" placeholder-class="ph" bindinput="onInput" />
+      <text class="unit">天后</text>
+    </view>
+    <view class="note">
+      0（默认）= 只能结今天及更早，<text class="em">正式营业就填 0</text>。数字越大是往后放开几天，最多 7 —— 不是往前补几天，昨天、前天本来就能结。只在测结账流程时临时调大，测完改回 0。
+    </view>
   </view>
 
   <view class="save {{saving ? 'btn-disabled' : ''}}" bindtap="onSave">

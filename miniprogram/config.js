@@ -7,8 +7,8 @@
 module.exports = {
   // 本机联调：真机预览必须用电脑的局域网 IP（127.0.0.1 在手机上指手机自己）；
   // 手机需与电脑连同一个 WiFi，且真机上要打开调试模式才能访问 http 地址。
-  // apiBase: 'http://192.168.101.149:8080',
-  apiBase: 'http://192.168.1.185:8080',
+  apiBase: 'http://192.168.101.149:8080',
+  // apiBase: 'http://192.168.1.185:8080',
 
   // 上线：正式域名（已备案，且已在小程序后台登记 request 合法域名）
   // apiBase: 'https://wechat.xianxiangxiafan.xyz/api',

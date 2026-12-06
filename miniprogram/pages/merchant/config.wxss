@@ -18,6 +18,30 @@
   box-sizing: border-box;
 }
 
+/* 业务限制项的标签更长，默认 170rpx 会挤成两行 */
+.field-label.long {
+  width: 250rpx;
+}
+
+/* 输入框后的单位：分钟 / 份 / 种 / 小时 / 天后 */
+.unit {
+  margin-left: 12rpx;
+  font-size: 26rpx;
+  color: #9a9a9a;
+  flex-shrink: 0;
+}
+
+/* 嵌在卡片内的多行输入框，与上面的字段行拉开一点 */
+.slots-inline {
+  margin-top: 16rpx;
+}
+
+/* note 里的强调，对应 admin 界面的加粗 */
+.em {
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
 .qr {
   width: 320rpx;
   height: 320rpx;
