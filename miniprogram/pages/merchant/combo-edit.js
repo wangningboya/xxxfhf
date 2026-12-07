@@ -56,7 +56,11 @@ Page({
    */
   loadCategories() {
     const apply = () => {
-      const options = dict.options('combo_category');
+      // 字典导出的是 items()（itemValue/itemLabel），这里映射成 picker 要的 value/label
+      const options = dict.items('combo_category').map((item) => ({
+        value: item.itemValue,
+        label: item.itemLabel,
+      }));
       this.setData({ categoryOptions: options });
       this.syncCategoryIndex();
     };

@@ -85,14 +85,6 @@
   box-sizing: border-box;
 }
 
-.unpublish {
-  margin-top: 8rpx;
-  text-align: center;
-  font-size: 26rpx;
-  color: #a8a8a8;
-  padding: 16rpx 0;
-}
-
 .bottom-bar .btn {
   flex: 1;
   margin-left: 14rpx;
