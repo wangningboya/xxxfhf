@@ -53,6 +53,30 @@ public class AdminAddressController {
                 addressService.page(status, enabled, userId, regionId, keyword, page, pageSize));
     }
 
+    /**
+     * 小程序「用户与地址」页的用户列表（v3.89）。
+     *
+     * <p>路径显式带 `miniprogram`：调用方只有小程序这一页。网页后台的地址维护走
+     * `/admin/address/list`（跨用户队列），小程序「用户审核」页继续走 `/admin/user/list`
+     * （那份只出群成员，口径不动）。
+     *
+     * <p>**顾客与商家账号一起出**：商家也会下单、也有地址，被「指定为商家」就地升级的人
+     * 不能就此从地址维护里消失 —— 而 `/admin/user/list` 写死 `user_type = customer`。
+     *
+     * <p>权限与工作台卡片显隐一致（`can.users` = `user.address` | `user.view`），
+     * 只挂 `user.address` 会让只有 `user.view` 的账号一进页面就 403。
+     */
+    @GetMapping("/miniprogram/users")
+    @RequirePerm({Perms.USER_ADDRESS, Perms.USER_VIEW})
+    public ApiResponse<PageResult<AddressService.MiniUserRow>> miniprogramUsers(
+            @RequestParam(required = false) String auditStatus,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(
+                addressService.pageMiniUsers(auditStatus, keyword, page, pageSize));
+    }
+
     @PostMapping("/save")
     @RequirePerm(Perms.USER_ADDRESS)
     public ApiResponse<Address> save(@RequestBody AddressService.AddressCommand command) {

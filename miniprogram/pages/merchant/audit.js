@@ -339,9 +339,12 @@ Page({
   /** 第一步：可用次数。一个码能被多少人各用一次，边界与服务端一致（≥1，不设上限） */
   askUses(maxHours) {
     wx.showModal({
-      title: '生成邀请码',
+      // 标题必须自己说清在填什么：editable 弹窗只有「标题 + 输入框」，
+      // 输入框预填了 1，placeholderText 在有值时根本不显示，
+      // 标题若只写「生成邀请码」，商家看到的就是一个孤零零的 1，不知道填的人数还是天数
+      title: '这张码给几个人用',
       editable: true,
-      placeholderText: '这张码可被多少人使用？',
+      placeholderText: '每多一人 +1',
       content: '1',
       confirmText: '下一步',
       success: (res) => {
@@ -353,8 +356,11 @@ Page({
           wx.showToast({ title: '次数需为 1 以上的整数', icon: 'none' });
           return;
         }
-        this.askExpire(uses, maxHours);
+        // 前一个弹窗还在关闭动画里就调起下一个，微信会把新弹窗丢掉、只走 fail，
+        // 表现为「点了下一步没反应」，所以隔一拍再弹
+        setTimeout(() => this.askExpire(uses, maxHours), 300);
       },
+      fail: () => wx.showToast({ title: '弹窗未能打开，请重试', icon: 'none' }),
     });
   },
 
@@ -383,6 +389,7 @@ Page({
         }
         this.createInvite(uses, hours);
       },
+      fail: () => wx.showToast({ title: '弹窗未能打开，请重试', icon: 'none' }),
     });
   },
 

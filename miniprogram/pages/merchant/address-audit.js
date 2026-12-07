@@ -414,8 +414,31 @@ Page({
     wx.showModal({
       title: '停用地址',
       content: '停用后该地址不能再用于新配送单（已下的订单按快照不受影响）。停用原因可填，用户端会显示。',
+      confirmText: '填原因',
+      success: (res) => {
+        if (!res.confirm) {
+          return;
+        }
+        // 隔一拍再弹下一个：前一个弹窗未关闭就调起，微信会丢弃新弹窗且只走 fail
+        setTimeout(() => this.askDisableReason(row), 300);
+      },
+      fail: () => wx.showToast({ title: '弹窗未能打开，请重试', icon: 'none' }),
+    });
+  },
+
+  /**
+   * 停用第二步：原因（选填）。
+   * 说明文字不能写进 content —— editable 为 true 时 content 是输入框初始值，
+   * 会顶掉 placeholderText，且不改直接确定时整段说明会被当停用原因存库。
+   * 这里取消等于放弃停用，不提交。
+   */
+  askDisableReason(row) {
+    wx.showModal({
+      title: '停用原因（选填）',
       editable: true,
-      placeholderText: '如：地址已拆迁 / 用户要求暂停配送（可不填）',
+      content: '',
+      placeholderText: '如：地址已拆迁 / 用户要求暂停配送',
+      confirmText: '确定停用',
       success: (res) => {
         if (!res.confirm) {
           return;
@@ -433,6 +456,7 @@ Page({
           })
           .catch((err) => app.toastError(err));
       },
+      fail: () => wx.showToast({ title: '弹窗未能打开，请重试', icon: 'none' }),
     });
   },
 

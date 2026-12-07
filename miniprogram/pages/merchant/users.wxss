@@ -13,6 +13,21 @@
   margin-bottom: 6rpx;
 }
 
+/* 「商家」标记（v3.89）：顾客与商家混在一列，得能一眼分出这条是商家账号。
+   用蓝灰而不是橙色 —— 橙色在本页已经是「区域」标签的语义 */
+.tag-merchant {
+  display: inline-block;
+  margin-left: 10rpx;
+  padding: 0 10rpx;
+  font-size: 22rpx;
+  font-weight: 400;
+  line-height: 30rpx;
+  color: #4a6fa5;
+  background: #eef2f8;
+  border-radius: 6rpx;
+  vertical-align: 2rpx;
+}
+
 .addr-head {
   display: flex;
   align-items: center;
@@ -95,8 +110,13 @@
   word-break: break-all;
 }
 
+/* 操作行：最多 6 个按钮（编辑 / 通过 / 收回 / 驳回 / 停用 / 删除），窄屏会换行。
+   必须给 flex-wrap，否则换行位置由内容宽度自行决定、两行之间也不留行距，看起来就是错位。
+   行距用 .op 的 margin-bottom，不用 flex gap —— 本项目其它 wxss 都没用过 gap，避免基础库差异 */
 .addr-ops {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   margin-top: 14rpx;
 }
 
@@ -104,6 +124,8 @@
   font-size: 24rpx;
   color: #4a6fa5;
   margin-right: 32rpx;
+  /* 换行后两行之间留出行距；单行时这点下边距落在卡片 padding 里，看不出差别 */
+  margin-bottom: 8rpx;
 }
 
 .op-danger {

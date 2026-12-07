@@ -23,14 +23,8 @@
             <text class="invite-status invite-status-{{item.status}}">{{item.statusText}}</text>
             <!-- 显式「复制」按钮：整行点击复制太隐蔽，商家找不到入口 -->
             <text class="invite-action" data-code="{{item.code}}" bindtap="onCopyCode">复制</text>
-            <text
-              class="invite-revoke"
-              wx:if="{{item.canRevoke}}"
-              data-code="{{item.code}}"
-              catchtap="onRevokeCode"
-            >
-              作废
-            </text>
+            <!-- 单行标签：跨行写时标签内的缩进会被当作文本空白，把按钮撑宽、文字挤出边框 -->
+            <text class="invite-revoke" wx:if="{{item.canRevoke}}" data-code="{{item.code}}" catchtap="onRevokeCode">作废</text>
           </view>
           <!-- 小程序端只看进度；完整使用者名单在网页后台「邀请码管理 → 使用者」 -->
           <view class="invite-user">已用 {{item.usedCount}} / {{item.maxUses}} 次</view>

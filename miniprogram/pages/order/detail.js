@@ -175,11 +175,11 @@ Page({
     const applyOnly = order.status === 'accepted' && order.cutoff;
     wx.showModal({
       title: applyOnly ? '申请取消' : '取消订单',
-      content: applyOnly
-        ? '已过截单时间，需要商家同意才能取消，份数在同意后释放。'
-        : '取消后份数会立即释放，确定取消吗？',
       editable: true,
-      placeholderText: '取消原因（可不填）',
+      // 说明不能写进 content —— editable 为 true 时 content 是输入框初始值，
+      // 顾客不改直接点确定，整句说明会被当取消原因提交给商家。
+      // 顾客端保持一步点击：说明压进 placeholder（两句话都短，放得下）
+      placeholderText: applyOnly ? '需商家同意，份数同意后释放' : '份数立即释放',
       success: (res) => {
         if (!res.confirm) {
           return;

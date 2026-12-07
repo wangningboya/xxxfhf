@@ -290,6 +290,40 @@ public class AddressService {
         return new PageResult<>(rows, result.getTotal(), result.getCurrent(), result.getSize());
     }
 
+    /**
+     * 小程序「用户与地址」页的用户列表（v3.89）。
+     *
+     * <p>与 {@link #pageUsers} 的分工：那个是下拉选项，只回 ID / 昵称 / 掩码手机号 / 类型；
+     * 这个是页面列表，分页且**带审核状态**。与 `/admin/user/list` 的分工：那份写死
+     * `user_type = customer`，是「群成员审核」的口径；这份**顾客与商家一起出** ——
+     * 商家也会下单、也有地址，被「指定为商家」就地升级（D-26）的人不能就此从地址维护里消失。
+     *
+     * <p>商家账号不参与审核流程（`promote` 时置 approved），因此只会落在「已通过」页签下。
+     *
+     * @param auditStatus 空则全部；取值与用户审核同一套（pending / rejected / disabled / approved）
+     * @param keyword     昵称或手机号模糊匹配
+     */
+    public PageResult<MiniUserRow> pageMiniUsers(String auditStatus, String keyword,
+                                                 int page, int pageSize) {
+        String kw = keyword == null ? "" : keyword.trim();
+        Page<User> pager = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 100));
+        IPage<User> result = userMapper.selectPage(pager, Wrappers.<User>lambdaQuery()
+                .eq(auditStatus != null && !auditStatus.isBlank(), User::getAuditStatus, auditStatus)
+                .and(!kw.isEmpty(), w -> w.like(User::getNickName, kw).or().like(User::getPhone, kw))
+                // 排序与 /admin/user/list 同一口径：待审核最前，同状态内最新在前。
+                // 片段是常量，不含任何用户输入
+                .last("ORDER BY FIELD(audit_status, 'pending', 'rejected', 'disabled', 'approved'),"
+                        + " created_at DESC"));
+
+        List<MiniUserRow> rows = new ArrayList<>(result.getRecords().size());
+        for (User user : result.getRecords()) {
+            // 列表一律掩码，与 /admin/user/list 一致；明文只有 /admin/user/{id}/phone 一个出口
+            rows.add(new MiniUserRow(user.getId(), user.getNickName(),
+                    MaskUtil.phone(user.getPhone()), user.getUserType(), user.getAuditStatus()));
+        }
+        return new PageResult<>(rows, result.getTotal(), result.getCurrent(), result.getSize());
+    }
+
     /** 商家录入 / 修改：直接可用。 */
     @Transactional
     public Address saveByMerchant(AddressCommand cmd) {
@@ -636,6 +670,20 @@ public class AddressService {
      *                 对 merchant 发请求必然 400，还会经全局拦截器弹出错误提示
      */
     public record UserOption(Long userId, String nickName, String phone, String userType) {
+    }
+
+    /**
+     * 小程序「用户与地址」页的列表行（v3.89）。
+     *
+     * <p>比下拉用的 {@link UserOption} 多一个审核状态，供页面按页签筛。
+     *
+     * @param phone       账号手机号，掩码
+     * @param userType    customer / merchant。前端据此决定显不显示「商家」标签与「改手机号」入口
+     *                    —— 改号与明文号接口只认 customer，对商家必 400
+     * @param auditStatus pending / rejected / disabled / approved；商家恒为 approved
+     */
+    public record MiniUserRow(Long userId, String nickName, String phone,
+                              String userType, String auditStatus) {
     }
 
     /**

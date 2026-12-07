@@ -20,10 +20,11 @@
   <view wx:for="{{users}}" wx:key="userId" class="card">
     <view class="user-head" data-index="{{index}}" bindtap="onPickUser">
       <view>
-        <view class="user-name">{{item.nickName || '未填昵称'}}</view>
+        <view class="user-name">{{item.nickName || '未填昵称'}}<text class="tag-merchant" wx:if="{{item.userType === 'merchant'}}">商家</text></view>
         <view class="muted">
           <text>{{item.phone || '无手机号'}}</text>
-          <text class="phone-edit" data-index="{{index}}" catchtap="onEditPhone"> 改</text>
+          <!-- 商家账号不给改号入口：/admin/user/phone 只认 customer，调了必 400 -->
+          <text class="phone-edit" wx:if="{{item.userType !== 'merchant'}}" data-index="{{index}}" catchtap="onEditPhone"> 改</text>
           <text> · {{item.auditText}}</text>
         </view>
       </view>
@@ -53,32 +54,9 @@
         <view class="addr-unusable" wx:if="{{addr.unusableText}}">不可下单：{{addr.unusableText}}</view>
         <view class="addr-ops">
           <text class="op" data-index="{{addrIndex}}" bindtap="onEditAddress">编辑</text>
-          <text
-            class="op"
-            wx:if="{{addr.status !== 'active'}}"
-            data-index="{{addrIndex}}"
-            data-status="active"
-            bindtap="onSetAddressStatus"
-          >
-            通过
-          </text>
-          <text
-            class="op op-danger"
-            wx:if="{{addr.status === 'active'}}"
-            data-index="{{addrIndex}}"
-            data-status="pending"
-            bindtap="onSetAddressStatus"
-          >
-            收回
-          </text>
-          <text
-            class="op op-danger"
-            wx:if="{{addr.status !== 'rejected'}}"
-            data-index="{{addrIndex}}"
-            bindtap="onRejectAddress"
-          >
-            驳回
-          </text>
+          <text class="op" wx:if="{{addr.status !== 'active'}}" data-index="{{addrIndex}}" data-status="active" bindtap="onSetAddressStatus">通过</text>
+          <text class="op op-danger" wx:if="{{addr.status === 'active'}}" data-index="{{addrIndex}}" data-status="pending" bindtap="onSetAddressStatus">收回</text>
+          <text class="op op-danger" wx:if="{{addr.status !== 'rejected'}}" data-index="{{addrIndex}}" bindtap="onRejectAddress">驳回</text>
           <text class="op" data-index="{{addrIndex}}" bindtap="onToggleAddressEnabled">{{addr.enabled ? '停用' : '启用'}}</text>
           <text class="op op-danger" data-index="{{addrIndex}}" bindtap="onDeleteAddress">删除</text>
         </view>

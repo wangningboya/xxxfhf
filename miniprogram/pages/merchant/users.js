@@ -128,7 +128,9 @@ Page({
     this.setData({ loading: true });
     const kw = encodeURIComponent(this.data.keyword || '');
     const status = this.data.auditStatus ? '&auditStatus=' + this.data.auditStatus : '';
-    request({ url: '/admin/user/list?page=1&pageSize=50&keyword=' + kw + status })
+    // 小程序专用列表：顾客与商家账号一起出（商家也会下单、也有地址）。
+    // /admin/user/list 只出群成员，留给网页后台与「用户审核」页（v3.89）
+    request({ url: '/admin/address/miniprogram/users?page=1&pageSize=50&keyword=' + kw + status })
       .then((page) => {
         const users = ((page && page.list) || []).map((u) =>
           Object.assign({}, u, {
@@ -174,10 +176,13 @@ Page({
   },
 
   loadAddresses(userId) {
-    request({ url: '/admin/address/list?userId=' + userId })
-      .then((list) =>
+    // 该接口自 v3.82 起返回 PageResult{list,total,page,pageSize}，不是数组。
+    // 之前直接 (list || []).map 会抛 "map is not a function"，展开任何用户都报错。
+    // pageSize 取上限 100：一个人不会有一百条地址，但默认 20 会悄悄截断
+    request({ url: '/admin/address/list?userId=' + userId + '&page=1&pageSize=100' })
+      .then((page) =>
         this.setData({
-          addresses: (list || []).map((item) => ({
+          addresses: ((page && page.list) || []).map((item) => ({
             ...item,
             statusText: addressStatusText(item.status),
             enabledText: enabledText(item),
@@ -211,6 +216,11 @@ Page({
       formRegionIndex: 0,
     });
     const userId = this.data.selectedUser.userId;
+    // 商家账号取不到明文手机号：/admin/user/{id}/phone 走 requireCustomer()，对 merchant 必 400。
+    // 提前跳过，省一次注定失败的请求；表单手机号留空，由商家自己填（见需求 4.7「列表可见范围」）
+    if (this.data.selectedUser.userType === 'merchant') {
+      return;
+    }
     request({ url: `/admin/user/${userId}/phone` })
       .then((phone) => {
         const form = this.data.form;
@@ -371,8 +381,31 @@ Page({
     wx.showModal({
       title: '停用地址',
       content: '停用后该地址不能再用于新配送单（已下的订单按快照不受影响）。停用原因可填，用户端会显示。',
+      confirmText: '填原因',
+      success: (res) => {
+        if (!res.confirm) {
+          return;
+        }
+        // 隔一拍再弹下一个：前一个弹窗未关闭就调起，微信会丢弃新弹窗且只走 fail
+        setTimeout(() => this.askDisableReason(address), 300);
+      },
+      fail: () => wx.showToast({ title: '弹窗未能打开，请重试', icon: 'none' }),
+    });
+  },
+
+  /**
+   * 停用第二步：原因（选填）。
+   * 说明文字不能写进 content —— editable 为 true 时 content 是**输入框的初始值**，
+   * 会顶掉 placeholderText，且商家不改直接确定时整段说明会被当原因存库、用户端原样看到。
+   * 这里取消等于放弃停用，不提交。
+   */
+  askDisableReason(address) {
+    wx.showModal({
+      title: '停用原因（选填）',
       editable: true,
-      placeholderText: '如：地址已拆迁 / 用户要求暂停配送（可不填）',
+      content: '',
+      placeholderText: '如：地址已拆迁 / 用户要求暂停配送',
+      confirmText: '确定停用',
       success: (res) => {
         if (!res.confirm) {
           return;
@@ -384,6 +417,7 @@ Page({
         }
         this.postAddressEnabled(address.id, false, reason);
       },
+      fail: () => wx.showToast({ title: '弹窗未能打开，请重试', icon: 'none' }),
     });
   },
 
