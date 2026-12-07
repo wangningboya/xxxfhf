@@ -65,7 +65,7 @@
     <input
       class="remark"
       value="{{remark}}"
-      placeholder="口味、忌口等，商家能看到"
+      placeholder="筷子、勺子等，商家能看到"
       placeholder-class="remark-ph"
       maxlength="100"
       bindinput="onRemarkInput"

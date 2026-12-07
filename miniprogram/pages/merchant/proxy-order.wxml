@@ -113,7 +113,7 @@
 
   <view class="card">
     <view class="card-title">备注</view>
-    <textarea class="remark" placeholder="口味、忌口、送达要求等（可不填）" placeholder-class="ph"
+    <textarea class="remark" placeholder="筷子、勺子等要求（可不填）" placeholder-class="ph"
               value="{{remark}}" bindinput="onRemark" maxlength="200" />
   </view>
 

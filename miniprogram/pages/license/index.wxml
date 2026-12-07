@@ -17,6 +17,7 @@
     </view>
 
     <view class="tip">点击证照可全屏放大查看。</view>
+    <view class="notice">本证照仅用于本店经营公示，禁止转载或用于其他用途。</view>
   </view>
 
   <view class="sec empty" wx:else>

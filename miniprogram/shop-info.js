@@ -30,7 +30,7 @@ module.exports = {
    * - 必须与下方 licenseImages.businessLicense 那张图上的名称完全一致，审核会对照。
    * - 示例：'广州市天河区石牌味知香快餐店'
    */
-  legalName: '',
+  legalName: '宁波市鄞州中河尚雅餐厅（个体工商户）',
 
   /**
    * 统一社会信用代码（18 位）
@@ -41,7 +41,7 @@ module.exports = {
    * - 必须与营业执照图片一致；填错等于处理者无法识别，属实质性错误。
    * - 示例：'92440101MA5CX8XY1A'
    */
-  creditCode: '',
+  creditCode: '92330212MA2KQYAN5R',
 
   /**
    * 营业执照登记地址
@@ -52,7 +52,7 @@ module.exports = {
    * - 若不一致，仍填执照地址（法律文书送达用），不要填实际经营地。
    * - 示例：'广州市天河区石牌东路 12 号首层'
    */
-  address: '',
+  address: '浙江省宁波市鄞州区中河街道嵩江东路499号东侧1楼102',
 
   /**
    * 客服电话
@@ -63,7 +63,7 @@ module.exports = {
    * - 会与 serviceEmail 拼成一行显示为「客服电话 / 邮箱」；两者至少要有一个。
    * - 示例：'020-38451234' 或 '13800138000'
    */
-  servicePhone: '',
+  servicePhone: '15888123591',
 
   /**
    * 客服邮箱（没有可留空）
@@ -94,7 +94,7 @@ module.exports = {
    * - 改完这里必须同步改 `utils/privacy.js` 的 `POLICY_VERSION` 为同一日期，
    *   否则老用户的同意状态不会失效，等于「改了条款却没人重新被告知」。
    */
-  effectiveDate: '',
+  effectiveDate: '2026-12-07',
 
   /**
    * 证照公示图：填服务器上的图片地址，例如
