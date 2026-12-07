@@ -54,7 +54,7 @@ public class OrderNumberService {
             }
         }
         if (seq > 999999) {
-            throw BizException.conflict("当日订单号已用尽，请联系技术支持");
+            throw BizException.conflict("今天的订单已满，请明天再来");
         }
         return prefix + String.format("%06d", seq);
     }
@@ -76,6 +76,6 @@ public class OrderNumberService {
             }
         }
         // 10000 个码里连试 100 次都撞上，说明当日订单量已经逼近上限
-        throw BizException.conflict("当日取餐码已用尽，请联系技术支持");
+        throw BizException.conflict("今天的取餐码已用完，请联系商家");
     }
 }

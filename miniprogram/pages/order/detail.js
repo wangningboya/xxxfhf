@@ -178,8 +178,10 @@ Page({
       editable: true,
       // 说明不能写进 content —— editable 为 true 时 content 是输入框初始值，
       // 顾客不改直接点确定，整句说明会被当取消原因提交给商家。
-      // 顾客端保持一步点击：说明压进 placeholder（两句话都短，放得下）
-      placeholderText: applyOnly ? '需商家同意，份数同意后释放' : '份数立即释放',
+      // 顾客端保持一步点击：后果压进 placeholder。
+      // 不再提「份数释放」——那是库存口径，顾客看不到也不需要知道；
+      // 直接取消这一分支没有后果要交代，就提示这里填什么。
+      placeholderText: applyOnly ? '需商家同意' : '取消原因（可不填）',
       success: (res) => {
         if (!res.confirm) {
           return;

@@ -684,7 +684,7 @@ Page({
     // 昵称是个人信息，首次保存前先告知用途；同意后接着走原来的保存流程
     privacy.ensureAgreed().then((ok) => {
       if (!ok) {
-        wx.showToast({ title: '同意后才能保存昵称', icon: 'none' });
+        wx.showToast({ title: '需要先同意用户协议才能保存', icon: 'none' });
         this.setData({ savingNickName: false });
         return;
       }

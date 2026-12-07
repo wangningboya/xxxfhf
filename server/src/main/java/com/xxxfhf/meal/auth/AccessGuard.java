@@ -61,7 +61,7 @@ public class AccessGuard {
     private User requireUser(Long userId) {
         User user = userId == null ? null : userMapper.selectById(userId);
         if (user == null) {
-            throw BizException.unauthorized("登录信息已失效，请重新登录");
+            throw BizException.unauthorized("登录已失效，请重新进入小程序");
         }
         return user;
     }

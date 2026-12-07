@@ -174,14 +174,14 @@ public class OrderService {
                                boolean proxy) {
         String requestId = trimToNull(cmd.requestId());
         if (requestId != null && requestId.length() > 64) {
-            throw BizException.param("请求号过长");
+            throw BizException.param("提交有点问题，请返回重试");
         }
         // 幂等：同一个请求号已经建过单，直接返回那一单，不再占份
         if (requestId != null) {
             Order existing = findByRequestId(requestId);
             if (existing != null) {
                 if (!userId.equals(existing.getUserId())) {
-                    throw BizException.conflict("请求号已被其他账号使用");
+                    throw BizException.conflict("这单已用其他账号提交，请返回重试");
                 }
                 return toView(existing);
             }
@@ -200,7 +200,7 @@ public class OrderService {
             throw BizException.param("当前只能预订明天的餐，后天的菜单明天才开放下单");
         }
         if (!skipCutoff && clock.isCutoff(serveDate)) {
-            throw BizException.conflict("今日已截单，0 点后可继续下单");
+            throw BizException.conflict("今天的下单已截止，请明日再来");
         }
         if (clock.isClosed(serveDate)) {
             throw BizException.conflict("该供餐日门店暂停供应");
@@ -381,7 +381,7 @@ public class OrderService {
         for (ItemInput input : inputs) {
             Long comboId = input == null ? null : input.comboId();
             if (comboId == null) {
-                throw BizException.param("明细缺少盒饭 ID");
+                throw BizException.param("购物车数据异常，请清空后重试");
             }
             // 去重按「盒饭 + 规格」算：同盒饭选不同规格（白米饭 / 杂粮饭）是两行，允许同单；
             // 只有盒饭和规格都相同才算重复提交。口径必须与小程序购物车 lineKey 一致
@@ -403,7 +403,7 @@ public class OrderService {
 
             ComboSnapshot snapshot = menu.getComboSnapshot();
             if (snapshot == null) {
-                throw BizException.conflict("菜单数据异常，请联系商家");
+                throw BizException.conflict("这道菜暂时不能点，请刷新后重选");
             }
             List<OrderItem.Spec> specs = resolveSpecs(snapshot, input.optionIds());
             result.add(new OrderItem(comboId, snapshot.name(), menu.getPriceSnapshot(), qty,
@@ -562,7 +562,7 @@ public class OrderService {
                             order.getServeDate(), item.comboId(), order.getOrderNo());
                 } else {
                     throw BizException.conflict(
-                            "「" + item.name() + "」份数刚被其他订单占用，请重新提交");
+                            "「" + item.name() + "」刚被其他订单买走，请重新选择");
                 }
             }
         }
@@ -974,7 +974,7 @@ public class OrderService {
                 .eq(Order::getOrderNo, value)
                 .last("LIMIT 1"));
         if (order == null) {
-            throw BizException.notFound("订单不存在");
+            throw BizException.notFound("这单已不存在，请返回列表刷新");
         }
         return order;
     }
@@ -982,7 +982,7 @@ public class OrderService {
     Order require(Long orderId) {
         Order order = orderId == null ? null : orderMapper.selectById(orderId);
         if (order == null) {
-            throw BizException.notFound("订单不存在");
+            throw BizException.notFound("这单已不存在，请返回列表刷新");
         }
         return order;
     }

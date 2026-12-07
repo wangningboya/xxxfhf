@@ -54,7 +54,7 @@ Page({
           return;
         }
         if (!addr || !addr.id) {
-          wx.showToast({ title: '地址不存在', icon: 'none' });
+          wx.showToast({ title: '这条地址已被删除，请刷新列表', icon: 'none' });
           return;
         }
         // /region/list 只给启用中的区域。地址所属区域被停用时必须把它补进选择器，
@@ -135,7 +135,7 @@ Page({
       return;
     }
     if (!/^1[3-9]\d{9}$/.test(phone.trim())) {
-      wx.showToast({ title: '手机号必填，11 位（1[3-9] 开头）', icon: 'none' });
+      wx.showToast({ title: '请填写 11 位手机号', icon: 'none' });
       return;
     }
     if (!detail.trim()) {

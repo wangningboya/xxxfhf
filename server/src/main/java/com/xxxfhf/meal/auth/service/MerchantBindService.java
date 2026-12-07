@@ -62,7 +62,7 @@ public class MerchantBindService {
     public BindResult bindOpenid(Long merchantUserId, String code) {
         User merchant = merchantUserId == null ? null : userMapper.selectById(merchantUserId);
         if (merchant == null) {
-            throw BizException.unauthorized("登录已失效，请重新登录");
+            throw BizException.unauthorized("登录已失效，请重新进入小程序");
         }
         if (!UserType.MERCHANT.equals(merchant.getUserType())) {
             throw BizException.forbidden("只有商家账号才能绑定接收通知的微信");

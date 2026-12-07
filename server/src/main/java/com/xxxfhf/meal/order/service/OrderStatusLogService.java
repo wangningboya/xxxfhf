@@ -165,7 +165,7 @@ public class OrderStatusLogService {
     public List<Row> list(Long orderId) {
         Order order = orderId == null ? null : orderMapper.selectById(orderId);
         if (order == null) {
-            throw BizException.notFound("订单不存在");
+            throw BizException.notFound("这单已不存在，请返回列表刷新");
         }
         String deliveryType = order.getDeliveryType();
         List<OrderStatusLog> entries = logMapper.selectList(Wrappers.<OrderStatusLog>lambdaQuery()

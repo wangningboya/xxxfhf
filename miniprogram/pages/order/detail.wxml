@@ -20,7 +20,7 @@
   <!-- 三段用独立 wx:if 而不是 wx:elif：中间夹着注释，elif 链容易断 -->
   <view class="alert" wx:if="{{order.cancelRequested}}">
     <view class="alert-title">取消申请已提交</view>
-    <view class="alert-desc">等商家处理，同意后份数会自动释放。超过约定时间未处理，系统会按同意自动取消。</view>
+    <view class="alert-desc">等商家处理。超过约定时间未处理，系统会自动取消。</view>
   </view>
 
   <!-- 商家驳回：必须让用户看到原因，否则他只知道「没批」却不知道下一步做什么 -->
@@ -38,7 +38,7 @@
     wx:if="{{!order.cancelRequested && order.cancelRequest.result === 'auto_approved'}}"
   >
     <view class="alert-title">已自动取消</view>
-    <view class="alert-desc">商家超时未处理，系统已按同意处理并释放份数。</view>
+    <view class="alert-desc">商家超时未处理，系统已自动取消。</view>
   </view>
 
   <view class="alert alert-warn" wx:if="{{order.stockReleased}}">

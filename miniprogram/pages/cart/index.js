@@ -45,7 +45,7 @@ Page({
       amountText: yuan(cartUtil.goodsAmount(cart)),
     });
     if (expired) {
-      wx.showToast({ title: '购物车已过期，请重新选择', icon: 'none' });
+      wx.showToast({ title: '菜单已更新，请重新选餐', icon: 'none' });
     }
     this.checkCutoff();
   },
@@ -68,7 +68,7 @@ Page({
         if (menu.serveDate !== this.data.serveDate) {
           cartUtil.clear();
           this.refresh();
-          wx.showToast({ title: '购物车已过期，请重新选择', icon: 'none' });
+          wx.showToast({ title: '菜单已更新，请重新选餐', icon: 'none' });
           return;
         }
         this.setData({ cutoff: !!menu.cutoff });

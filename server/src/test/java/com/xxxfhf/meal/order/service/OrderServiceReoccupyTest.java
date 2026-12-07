@@ -159,7 +159,7 @@ class OrderServiceReoccupyTest {
 
         assertThatThrownBy(() -> service.reoccupyStock(order(2), false))
                 .isInstanceOf(BizException.class)
-                .hasMessageContaining("份数刚被其他订单占用");
+                .hasMessageContaining("刚被其他订单买走");
         verify(menuMapper, org.mockito.Mockito.never()).occupyForced(any(), any(), anyInt());
     }
 

@@ -34,7 +34,7 @@
           {{item}}
         </view>
       </view>
-      <view class="hint" wx:else>商家还没有配置取餐时段，请联系商家</view>
+      <view class="hint" wx:else>商家还没设置取餐时段，请联系商家</view>
     </view>
 
     <!-- 配送：地址 -->
@@ -43,7 +43,7 @@
         <view class="addr-line1">{{address.regionName}} {{address.detail}}</view>
         <view class="addr-line2">{{address.contactName}} {{address.phone}}</view>
       </view>
-      <view class="addr-empty" wx:else>请联系商家添加收货地址</view>
+      <view class="addr-empty" wx:else>还没有收货地址，点这里添加</view>
       <view class="arrow">›</view>
     </view>
   </view>

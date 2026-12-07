@@ -167,7 +167,7 @@ Page({
         if (target) {
           go(target);
         } else {
-          wx.showToast({ title: '这条消息没有关联订单', icon: 'none' });
+          wx.showToast({ title: '这条消息没有关联的订单', icon: 'none' });
         }
         return;
       }

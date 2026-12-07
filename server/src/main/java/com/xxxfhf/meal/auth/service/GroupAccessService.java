@@ -110,7 +110,7 @@ public class GroupAccessService {
             return resolve(user);
         }
         if (user.getOpenid() == null || user.getOpenid().isBlank()) {
-            throw BizException.forbidden("当前账号不是微信用户，无法校验群");
+            throw BizException.forbidden("请重新进入小程序");
         }
 
         String sessionKey = sessionKeyStore.get(user.getOpenid()).orElse(null);
@@ -163,7 +163,7 @@ public class GroupAccessService {
     @Transactional
     public AccessState bindByInvite(User user, String rawCode) {
         if (AuditStatus.DISABLED.equals(user.getAuditStatus())) {
-            throw BizException.forbidden("账号已被禁用，请联系群管理员");
+            throw BizException.forbidden("账号已停用，请联系商家");
         }
         if (AuditStatus.APPROVED.equals(user.getAuditStatus())) {
             // 已经通过的人再交一次码没有意义；核销掉只会白烧一张，留给下一个人

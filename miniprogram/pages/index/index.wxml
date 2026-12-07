@@ -48,7 +48,7 @@
 
   <block wx:if="{{!allActive}}">
     <view class="banner banner-warn" wx:if="{{menu.closed}}">该供餐日门店暂停供应</view>
-    <view class="banner banner-warn" wx:elif="{{menu.cutoff}}">今日已截单，0 点后可继续下单</view>
+    <view class="banner banner-warn" wx:elif="{{menu.cutoff}}">今天的下单已截止，请明日再来</view>
     <view class="banner" wx:elif="{{!menu.orderable}}">该日菜单仅供浏览，明天才开放下单</view>
 
     <!-- 分类导航：左侧分类、右侧商品（需求 4.22）。只有一类时左侧整块不渲染，等于没得筛 -->

@@ -86,7 +86,7 @@ public class AuthService {
 
         if (AuditStatus.DISABLED.equals(user.getAuditStatus())) {
             // 禁用用户仍签发 token 没有意义，直接拒绝
-            throw BizException.forbidden("账号已被禁用，请联系群管理员");
+            throw BizException.forbidden("账号已停用，请联系商家");
         }
 
         String token = jwtService.issue(user.getId(), user.getUserType(), tokenVersion(user));
@@ -146,7 +146,7 @@ public class AuthService {
         }
 
         if (AuditStatus.DISABLED.equals(user.getAuditStatus())) {
-            throw BizException.forbidden("账号已被禁用，请联系群管理员");
+            throw BizException.forbidden("账号已停用，请联系商家");
         }
 
         // 凭证校验失败会抛异常，上面插入的行跟着回滚——这是「脏数据不再产生」的关键
@@ -287,7 +287,7 @@ public class AuthService {
     public AdminMeResult adminMe(Long userId) {
         User user = userMapper.selectById(userId);
         if (user == null) {
-            throw BizException.unauthorized("登录已失效，请重新登录");
+            throw BizException.unauthorized("登录已失效，请重新进入小程序");
         }
         if (!UserType.MERCHANT.equals(user.getUserType())) {
             throw BizException.forbidden("该账号不是商家账号");

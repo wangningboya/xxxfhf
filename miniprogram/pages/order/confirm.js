@@ -111,7 +111,7 @@ Page({
     // 跨 0 点后车里是昨天的餐，服务端一定拒单，不如当场清掉退回购物车
     if (cartUtil.isStale(cart)) {
       cartUtil.clear();
-      wx.showToast({ title: '购物车已过期，请重新选择', icon: 'none' });
+      wx.showToast({ title: '菜单已更新，请重新选餐', icon: 'none' });
       wx.navigateBack();
       return;
     }
@@ -158,7 +158,7 @@ Page({
       .then((menu) => {
         if (menu.serveDate !== this.data.serveDate) {
           cartUtil.clear();
-          wx.showToast({ title: '购物车已过期，请重新选择', icon: 'none' });
+          wx.showToast({ title: '菜单已更新，请重新选餐', icon: 'none' });
           wx.navigateBack();
           return;
         }
