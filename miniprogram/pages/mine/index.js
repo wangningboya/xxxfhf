@@ -199,7 +199,7 @@ Page({
     }
     // 微信审核判过违规的同一段文本不再提交；改过字就放行，由服务端兜底
     if (nickName === this.data.nickRejectedText) {
-      wx.showToast({ title: '该昵称无法使用，请换一个', icon: 'none' });
+      wx.showToast({ title: '这个昵称不能用，请换一个', icon: 'none' });
       return;
     }
     // 已有「通过」结论就直接提交；还没有结论先挂起，等 bindnicknamereview 回来再决定

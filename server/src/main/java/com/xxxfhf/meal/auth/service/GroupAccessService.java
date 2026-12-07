@@ -242,7 +242,7 @@ public class GroupAccessService {
         String nickName = NickNameValidator.require(rawNickName);
         // 内容安全：昵称会出现在商家审核列表里，是公开可见的文本，先过一遍微信检测
         if (!contentSecurity.pass(user.getId(), user.getOpenid(), nickName)) {
-            throw BizException.param("昵称包含违规内容，请修改");
+            throw BizException.param("这个昵称不能用，请换一个");
         }
         user.setNickName(nickName);
         userMapper.updateById(user);

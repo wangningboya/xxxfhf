@@ -77,7 +77,7 @@ class GroupAccessServiceNickNameTest {
 
         assertThatThrownBy(() -> service.updateNickName(USER_ID, "违规昵称"))
                 .isInstanceOf(BizException.class)
-                .hasMessage("昵称包含违规内容，请修改");
+                .hasMessage("这个昵称不能用，请换一个");
 
         verify(userMapper, never()).updateById(any(User.class));
         assertThat(user.getNickName()).isNull();

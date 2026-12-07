@@ -42,8 +42,8 @@
   </view>
 
   <view class="alert alert-warn" wx:if="{{order.stockReleased}}">
-    <view class="alert-title">份数已被释放</view>
-    <view class="alert-desc">超过付款时限未确认收款，份数已放回，商家可能已无余量。</view>
+    <view class="alert-title">付款已超时</view>
+    <view class="alert-desc">超过付款时限还没确认收款，订单还在，请联系商家确认。</view>
   </view>
 
   <!-- 退款信息（v3.71）：商家点「标记已退款」后，这单要从头说清退了多少钱、什么时候退的、
