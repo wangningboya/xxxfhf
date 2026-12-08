@@ -132,7 +132,8 @@
             <view class="coupon-row-main">
               <view class="coupon-row-name">{{item.name}}</view>
               <view class="coupon-row-desc">{{item.thresholdText}} · {{item.scopeText}}</view>
-              <view class="coupon-row-expire">有效期至 {{item.expireText}}</view>
+              <!-- 文案由 js 拼好：平时「有效期至 12-15」，到期当天「今天 14:30 到期」 -->
+              <view class="coupon-row-expire">{{item.expireText}}</view>
             </view>
             <view class="coupon-row-off">−¥{{item.offText}}</view>
           </view>

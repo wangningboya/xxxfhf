@@ -942,8 +942,13 @@ function timeText(value) {
   return value ? String(value).replace('T', ' ').slice(0, 16) : '—';
 }
 
+/** 到期时刻精确到分钟：券的 expire_at 是秒级值，商家对账要看的是「几点几分」，不是「哪天」 */
 function dateText(value) {
-  return value ? String(value).slice(0, 10) : '—';
+  if (!value) {
+    return '—';
+  }
+  const text = String(value);
+  return text.length >= 16 ? text.slice(0, 16).replace('T', ' ') : text.slice(0, 10);
 }
 
 function yuan(cent) {

@@ -12,6 +12,7 @@ import com.xxxfhf.meal.coupon.domain.UserCoupon;
 import com.xxxfhf.meal.coupon.mapper.CouponMapper;
 import com.xxxfhf.meal.coupon.mapper.UserCouponMapper;
 import com.xxxfhf.meal.dict.service.DictService;
+import com.xxxfhf.meal.message.service.MessageService;
 import com.xxxfhf.meal.goods.domain.ComboDish;
 import com.xxxfhf.meal.order.domain.OrderItem;
 import com.xxxfhf.meal.user.mapper.UserMapper;
@@ -66,6 +67,8 @@ class CouponServiceUsableTest {
     private AuditService auditService;
     @Mock
     private OrderMapper orderMapper;
+    @Mock
+    private MessageService messageService;
 
     private CouponService service;
 
@@ -79,7 +82,7 @@ class CouponServiceUsableTest {
     @BeforeEach
     void setUp() {
         service = new CouponService(couponMapper, userCouponMapper, userMapper,
-                orderMapper, dictService, auditService);
+                orderMapper, dictService, auditService, messageService);
         lenient().when(dictService.label(anyString(), anyString(), anyString()))
                 .thenAnswer(inv -> inv.getArgument(1));
     }
@@ -215,17 +218,40 @@ class CouponServiceUsableTest {
         when(userCouponMapper.selectList(any())).thenReturn(List.of(delayed, ready));
         when(couponMapper.selectBatchIds(any())).thenReturn(List.of(coupon(7L, "满 10 减 3", 1000, 300)));
 
-        CouponService.MyCoupons view = service.mine(USER);
+        CouponService.MyCoupons view = service.mine(USER, NOW);
 
         // 两张都在「未使用」里 —— 藏起来用户会以为系统吞了券
         assertThat(view.unused()).hasSize(2);
         // 但只有已生效的那张算可用
         assertThat(view.availableCount()).isEqualTo(1);
-        // 未生效的那张卡片要能拿到「哪天生效」，且不提示「还有几天过期」
+        // 未生效的那张卡片要能拿到「哪天生效」，且不提示临期
         CouponService.MyCouponRow row = view.unused().stream()
                 .filter(r -> !r.effective()).findFirst().orElseThrow();
         assertThat(row.effectiveHint()).endsWith("生效");
-        assertThat(row.expireHint()).isEmpty();
+        // 「还有几天 / 是不是今天」不由服务端算（v3.100）：只保证到期时刻原样带出去，
+        // 措辞与天数都在小程序 `utils/format.js` 的 `couponExpireHint()` 一处
+        assertThat(row.expireAt()).isEqualTo(NOW.plusDays(9));
+    }
+
+    @Test
+    @DisplayName("到期时刻带时分秒原样返回：前端靠它区分「今天 14:30」与「明天 01:00」")
+    void expireAtKeepsTimeOfDay() {
+        // 12-08 10:00 看两张券：一张今天 14:30 到期，一张明天 01:00 到期。
+        // 两者剩余时长差 10.5 小时，但「是不是今天」完全不同 —— 服务端若把 expire_at
+        // 截断成日期（或只下发天数），前端就再也分不出来了。
+        UserCoupon today = item(96L, 7L, CouponState.UNUSED, 0);
+        today.setExpireAt(LocalDateTime.of(2026, 12, 8, 14, 30));
+        UserCoupon tomorrow = item(97L, 7L, CouponState.UNUSED, 1);
+        tomorrow.setExpireAt(LocalDateTime.of(2026, 12, 9, 1, 0));
+        givenItems(today, tomorrow);
+        when(couponMapper.selectBatchIds(any())).thenReturn(List.of(coupon(7L, "满 10 减 3", 1000, 300)));
+
+        List<CouponService.MyCouponRow> rows = service.mine(USER, NOW).unused();
+
+        assertThat(rows).extracting(CouponService.MyCouponRow::expireAt)
+                .containsExactlyInAnyOrder(
+                        LocalDateTime.of(2026, 12, 8, 14, 30),
+                        LocalDateTime.of(2026, 12, 9, 1, 0));
     }
 
     @Test
@@ -282,5 +308,46 @@ class CouponServiceUsableTest {
         when(userCouponMapper.selectCount(any())).thenReturn(null);
 
         assertThat(service.availableCount(USER)).isZero();
+    }
+
+    @Test
+    @DisplayName("「使用中」的券要带这单的订单号：核销前 used_order_id 还是空的，取的是 lock_order_id")
+    void lockedCouponCarriesLockOrderNo() {
+        UserCoupon locked = item(99L, 7L, CouponState.LOCKED, 9);
+        locked.setLockOrderId(500L);
+        when(userCouponMapper.selectList(any())).thenReturn(List.of(locked));
+        when(couponMapper.selectBatchIds(any())).thenReturn(List.of(coupon(7L, "满 10 减 3", 1000, 300)));
+        when(orderMapper.selectBatchIds(any())).thenReturn(List.of(order(500L, "20261208123456")));
+
+        CouponService.MyCoupons view = service.mine(USER);
+
+        // 只写「使用中」而它又待在「未使用」页签里，用户无从判断是哪一单、券还能不能回来
+        CouponService.MyCouponRow row = view.unused().get(0);
+        assertThat(row.status()).isEqualTo(CouponState.LOCKED);
+        assertThat(row.orderNo()).isEqualTo("20261208123456");
+    }
+
+    @Test
+    @DisplayName("已使用的券取 used_order_id 的单号：核销不清 lock_order_id，两列都在时不能取错")
+    void usedCouponPrefersUsedOrderNo() {
+        UserCoupon used = item(98L, 7L, CouponState.USED, -1);
+        used.setLockOrderId(500L);
+        used.setUsedOrderId(600L);
+        used.setUsedAt(NOW.minusHours(2));
+        when(userCouponMapper.selectList(any())).thenReturn(List.of(used));
+        when(couponMapper.selectBatchIds(any())).thenReturn(List.of(coupon(7L, "满 10 减 3", 1000, 300)));
+        when(orderMapper.selectBatchIds(any())).thenReturn(List.of(
+                order(500L, "20261208000001"), order(600L, "20261208666666")));
+
+        CouponService.MyCoupons view = service.mine(USER);
+
+        assertThat(view.used().get(0).orderNo()).isEqualTo("20261208666666");
+    }
+
+    private static com.xxxfhf.meal.order.domain.Order order(long id, String orderNo) {
+        com.xxxfhf.meal.order.domain.Order order = new com.xxxfhf.meal.order.domain.Order();
+        order.setId(id);
+        order.setOrderNo(orderNo);
+        return order;
     }
 }

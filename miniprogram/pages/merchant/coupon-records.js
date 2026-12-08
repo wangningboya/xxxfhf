@@ -78,7 +78,8 @@ Page({
           phoneText: row.phone || '无手机号',
           timeText: timeText(row.receivedAt),
           usedText: row.usedAt ? timeText(row.usedAt) : '',
-          expireText: row.expireAt ? String(row.expireAt).slice(0, 10) : '',
+          // 商家看的是精确时刻：这张券到底几点几分失效，对账时要能对上（用户端另有一套说法）
+          expireText: timeText(row.expireAt),
           revocable: row.status != null && String(row.status).toUpperCase() === 'UNUSED',
         }));
         const stats = (data && data.stats) || null;

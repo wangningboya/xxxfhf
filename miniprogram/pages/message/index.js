@@ -34,13 +34,18 @@ const STYLES = {
   userRejected: { icon: '📝', tone: 'danger' },
   addressRejected: { icon: '📍', tone: 'danger' },
   addressRevoked: { icon: '📍', tone: 'warn' },
+  // 券类（v3.98）。couponExpired 从 v3.92 就已在发，这里一直没补 ——
+  // 补之前它显示成默认铃铛、点进去还提示「没有关联的订单」，等于没发
+  couponGranted: { icon: '🎁', tone: 'ok' },
+  couponExpired: { icon: '⌛', tone: 'muted' },
 };
 
 /**
  * 没有订单的消息点进去该去哪。
  *
  * 审核类 → 「我的」（能看到审核状态与重新提交）；
- * 地址类 → 地址列表（用户到那儿才知道要改哪一条）。
+ * 地址类 → 地址列表（用户到那儿才知道要改哪一条）；
+ * 券类 → 「我的优惠券」（发的券、失效的券都在那一页，点进去当场能看还剩几张）。
  * 点了没反应是最糟的一种，所以这里给每类都留了落点。
  */
 const NO_ORDER_TARGETS = {
@@ -48,6 +53,8 @@ const NO_ORDER_TARGETS = {
   userRejected: '/pages/mine/index',
   addressRejected: '/pages/address/list',
   addressRevoked: '/pages/address/list',
+  couponGranted: '/pages/coupon/mine',
+  couponExpired: '/pages/coupon/mine',
 };
 
 /** tabBar 页只能用 switchTab 打开，navigateTo 会直接失败 */

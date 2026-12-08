@@ -204,6 +204,65 @@ function soldBadge(qty) {
   return '月售 ' + (value > 999 ? '999+' : value);
 }
 
+/**
+ * 券的到期提示（`F-L08` / 优惠券需求 2.4）。
+ *
+ * 服务端只给绝对时刻（`2026-12-15T14:30:00`），**「还有几天」「是不是今天」全在这里算**。
+ * 不让服务端下发 `daysLeft` / `expireToday` 的原因：同一件事算两遍，两边就一定会在
+ * 「手机时钟比服务器快几小时」这种情形下各说一句，而用户眼前只有一张卡片。
+ *
+ * 规则：到期当天把时刻说出来（「今天 14:30 到期」）；3 天内说「还有 N 天过期」；
+ * 其余不说 —— 用户平时关心「哪天」，只有最后一天才关心「几点」。
+ */
+function couponExpireHint(expireAt) {
+  const d = parseTime(expireAt);
+  if (!d || d.getTime() <= Date.now()) {
+    // 已过期（含「今天但已经过了那点」）不再提示，它在「已过期」页签里
+    return '';
+  }
+  const days = dayDiff(d);
+  if (days === 0) {
+    return '今天 ' + hhmm(d) + ' 到期';
+  }
+  return days >= 1 && days <= 3 ? '还有 ' + days + ' 天过期' : '';
+}
+
+/**
+ * 下单页选券列表的到期文案。
+ *
+ * 与卡片不同：这里每张券都要有一行「什么时候到期」，平时写日期、当天写时刻。
+ * 只写日期的话，用户在到期当天看到「有效期至 12-15」会以为一整天都能用 ——
+ * 而相对期券的终点是**领取时刻 + N×24 小时**（12-15 14:30:00），下午就被拦下了。
+ */
+function couponExpireText(expireAt) {
+  const d = parseTime(expireAt);
+  if (!d) {
+    return '';
+  }
+  if (dayDiff(d) === 0) {
+    return '今天 ' + hhmm(d) + ' 到期';
+  }
+  return '有效期至 ' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+/**
+ * 自然日差：目标日 − 今天。
+ *
+ * 必须按零点相减，不能 `(到期 − 现在) / 24h` 向下取整：12-14 20:00 看一张
+ * 12-15 01:00 到期的券，后者给 0（→「今天到期」），而它明天才失效。
+ * 用户是拿这句话决定今天用不用得掉的，差一天不是显示问题。
+ */
+function dayDiff(d) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const that = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((that.getTime() - today.getTime()) / 86400000);
+}
+
+function hhmm(d) {
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+
 module.exports = {
   yuan,
   parseList,
@@ -217,4 +276,6 @@ module.exports = {
   timeLabel,
   durationText,
   soldBadge,
+  couponExpireHint,
+  couponExpireText,
 };

@@ -1,4 +1,5 @@
 const { request } = require('../../utils/request');
+const { couponExpireHint } = require('../../utils/format');
 
 /**
  * 我的优惠券（F-L08 / 优惠券需求 6.2）。
@@ -7,25 +8,15 @@ const { request } = require('../../utils/request');
  * 一次请求拿全三页签 —— 券的张量级是几十张，不是几万张，切成三个接口只会让
  * 切页签变成三次往返，而切换本来就该是即时的。
  *
- * 「还有几天过期」由服务端给出天数（`daysLeft`），页面只负责措辞：
- * 天数存成字段就要维护，而它本来每一秒都在变。
+ * 「还有几天过期 / 是不是今天」都在 `utils/format.js` 的 `couponExpireHint()`：
+ * 服务端只给 `expireAt` 这个绝对时刻，不再下发天数与「是否今天」——
+ * 同一件事算两遍，手机时钟偏几小时时两边就会各说一句。
  */
 const TABS = [
   { key: 'UNUSED', label: '未使用' },
   { key: 'USED', label: '已使用' },
   { key: 'EXPIRED', label: '已过期' },
 ];
-
-/** 天数 → 文案。3 天内才提示，平时不打扰 */
-function expireHint(daysLeft) {
-  if (daysLeft === null || daysLeft === undefined) {
-    return '';
-  }
-  if (daysLeft <= 0) {
-    return '今天到期';
-  }
-  return daysLeft <= 3 ? '还有 ' + daysLeft + ' 天过期' : '';
-}
 
 /**
  * 状态说明。
@@ -56,12 +47,22 @@ function statusText(row, tab) {
 
 function decorate(rows, tab) {
   return (rows || []).map((row) => {
+    const state = row.status == null ? '' : String(row.status).toUpperCase();
+    // 使用中：券挂在某张未完成订单上，此刻用不了。底部给出这单的订单号 ——
+    // 只写「使用中」而它又在「未使用」页签里，用户既不知道是哪一单，
+    // 也不知道券还会不会回来（订单取消 / 超时会自动退回）
+    const locked = tab === 'UNUSED' && state === 'LOCKED';
     // 未生效的券：提示「哪天生效」而不是「还有几天过期」—— 用户此刻关心的是前者
     const notYet = tab === 'UNUSED' && row.effective === false;
     return {
       ...row,
       statusText: statusText(row, tab),
-      hintText: tab === 'UNUSED' && !notYet ? expireHint(row.daysLeft) : '',
+      orderText: locked && row.orderNo ? '订单 ' + row.orderNo : '',
+      hintText: locked
+        ? '取消或超时自动退回'
+        : (tab === 'UNUSED' && !notYet
+          ? couponExpireHint(row.expireAt)
+          : ''),
       effectText: notYet && row.startAt ? String(row.startAt).slice(0, 10) + ' 生效' : '',
       expireText: row.expireAt ? String(row.expireAt).slice(0, 10) : '',
     };

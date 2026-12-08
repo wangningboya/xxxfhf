@@ -15,6 +15,8 @@ import com.xxxfhf.meal.coupon.domain.ValidType;
 import com.xxxfhf.meal.coupon.mapper.CouponMapper;
 import com.xxxfhf.meal.coupon.mapper.UserCouponMapper;
 import com.xxxfhf.meal.dict.service.DictService;
+import com.xxxfhf.meal.message.domain.NoticeType;
+import com.xxxfhf.meal.message.service.MessageService;
 import com.xxxfhf.meal.user.domain.AuditStatus;
 import com.xxxfhf.meal.user.domain.User;
 import com.xxxfhf.meal.user.mapper.UserMapper;
@@ -30,6 +32,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.xxxfhf.meal.order.mapper.OrderMapper;
 
 import java.time.LocalDate;
@@ -77,6 +81,8 @@ class CouponServiceGrantTest {
     private AuditService auditService;
     @Mock
     private OrderMapper orderMapper;
+    @Mock
+    private MessageService messageService;
 
     private CouponService service;
 
@@ -90,7 +96,7 @@ class CouponServiceGrantTest {
     @BeforeEach
     void setUp() {
         service = new CouponService(couponMapper, userCouponMapper, userMapper,
-                orderMapper, dictService, auditService);
+                orderMapper, dictService, auditService, messageService);
         // 默认：总量占位成功、每人手里 0 张、字典查得到
         lenient().when(userCouponMapper.occupyIssueQty(anyLong(), anyInt())).thenReturn(1);
         lenient().when(userCouponMapper.selectCount(any())).thenReturn(0L);
@@ -347,6 +353,114 @@ class CouponServiceGrantTest {
 
         assertThat(service.expireAtOf(coupon, LocalDateTime.of(2026, 12, 5, 9, 0)))
                 .isEqualTo(LocalDateTime.of(2026, 12, 12, 23, 59, 59));
+    }
+
+    /* ==================== 发券通知 ==================== */
+
+    @Test
+    @DisplayName("发券成功后给每个收券人写一条站内消息，正文写清券名、减免与日期段")
+    void grantNotifiesEachRecipient() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 1));
+        givenUser(11L, AuditStatus.APPROVED);
+        givenUser(12L, AuditStatus.APPROVED);
+
+        service.grant(5L, 7L, List.of(11L, 12L), "B1");
+
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(messageService, times(2)).recordToUser(anyLong(),
+                eq(NoticeType.COUPON_GRANTED), eq("收到一张优惠券"), content.capture());
+        assertThat(content.getAllValues()).allSatisfy(text -> assertThat(text)
+                .contains("满 20 减 3")
+                .contains("减 ¥3")
+                .contains("可用"));
+        // 逐人各一条，不是一条群发
+        verify(messageService).recordToUser(eq(11L), eq(NoticeType.COUPON_GRANTED),
+                anyString(), anyString());
+        verify(messageService).recordToUser(eq(12L), eq(NoticeType.COUPON_GRANTED),
+                anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("被跳过的人收不到通知：没拿到券就别说「你有一张券」")
+    void skippedUsersAreNotNotified() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 1));
+        givenUser(11L, AuditStatus.APPROVED);
+        givenUser(12L, AuditStatus.PENDING);
+
+        service.grant(5L, 7L, List.of(11L, 12L), "B1");
+
+        verify(messageService).recordToUser(eq(11L), any(), anyString(), anyString());
+        verify(messageService, never()).recordToUser(eq(12L), any(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("双击提交（撞幂等键）不发第二条：券没多一张，消息也不该多一条")
+    void duplicatedGrantNotifiesNothing() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 0));
+        givenUser(11L, AuditStatus.APPROVED);
+        when(userCouponMapper.insert(any(UserCoupon.class)))
+                .thenThrow(new DuplicateKeyException("uk_grant_key"));
+
+        service.grant(5L, 7L, List.of(11L), "B1");
+
+        verify(messageService, never()).recordToUser(anyLong(), any(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("通知写在事务提交之后：提交前一条都不写，提交后才落")
+    void messageIsWrittenOnlyAfterCommit() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 1));
+        givenUser(11L, AuditStatus.APPROVED);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.grant(5L, 7L, List.of(11L), "B1");
+            // 此刻券还没提交：若这里已经写消息，回滚时用户手机上就留下一条「你有一张券」
+            verify(messageService, never()).recordToUser(anyLong(), any(), anyString(), anyString());
+
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(TransactionSynchronization::afterCommit);
+
+            verify(messageService).recordToUser(eq(11L), eq(NoticeType.COUPON_GRANTED),
+                    anyString(), anyString());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("延迟生效的券：正文写「X 起可用」，否则用户当天收到就去下单、被拦在门外")
+    void delayedCouponMessageSaysNotYetAvailable() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setValidDays(5);
+        coupon.setDelayDays(2);
+        givenCoupon(coupon);
+        givenUser(11L, AuditStatus.APPROVED);
+
+        service.grant(5L, 7L, List.of(11L), "B1");
+
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(messageService).recordToUser(eq(11L), eq(NoticeType.COUPON_GRANTED),
+                anyString(), content.capture());
+        assertThat(content.getValue())
+                .contains("起可用")
+                .contains("有效期到")
+                // 只写区间会让用户以为现在就能用
+                .doesNotContain(" 至 ");
+    }
+
+    @Test
+    @DisplayName("已生效的券写区间「A 至 B 可用」，不写成「A 起可用」")
+    void effectiveCouponMessageUsesRange() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 1));
+        givenUser(11L, AuditStatus.APPROVED);
+
+        service.grant(5L, 7L, List.of(11L), "B1");
+
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(messageService).recordToUser(eq(11L), eq(NoticeType.COUPON_GRANTED),
+                anyString(), content.capture());
+        assertThat(content.getValue()).contains(" 至 ").contains(" 可用").doesNotContain("起可用");
     }
 
     /* ==================== 撤回 ==================== */

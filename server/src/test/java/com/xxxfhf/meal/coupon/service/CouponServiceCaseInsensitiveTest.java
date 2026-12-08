@@ -16,6 +16,7 @@ import com.xxxfhf.meal.coupon.domain.ValidType;
 import com.xxxfhf.meal.coupon.mapper.CouponMapper;
 import com.xxxfhf.meal.coupon.mapper.UserCouponMapper;
 import com.xxxfhf.meal.dict.service.DictService;
+import com.xxxfhf.meal.message.service.MessageService;
 import com.xxxfhf.meal.order.mapper.OrderMapper;
 import com.xxxfhf.meal.user.mapper.UserMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -79,6 +80,8 @@ class CouponServiceCaseInsensitiveTest {
     private AuditService auditService;
     @Mock
     private OrderMapper orderMapper;
+    @Mock
+    private MessageService messageService;
 
     private CouponService service;
 
@@ -92,7 +95,7 @@ class CouponServiceCaseInsensitiveTest {
     @BeforeEach
     void setUp() {
         service = new CouponService(couponMapper, userCouponMapper, userMapper,
-                orderMapper, dictService, auditService);
+                orderMapper, dictService, auditService, messageService);
         // 字典按「存值即显示名」回，分类存在性校验才通得过
         lenient().when(dictService.label(anyString(), anyString(), anyString()))
                 .thenAnswer(inv -> inv.getArgument(1));

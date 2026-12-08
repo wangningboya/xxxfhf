@@ -1,6 +1,6 @@
 const app = getApp();
 const { request } = require('../../utils/request');
-const { yuan, parseList } = require('../../utils/format');
+const { yuan, parseList, couponExpireText } = require('../../utils/format');
 const cartUtil = require('../../utils/cart');
 
 const SELECTED_ADDRESS_KEY = 'meal_selected_address';
@@ -189,7 +189,9 @@ Page({
         const usable = ((res && res.usable) || []).map((row) => ({
           ...row,
           offText: yuan(row.discountAmount),
-          expireText: row.expireAt ? String(row.expireAt).slice(0, 10) : '',
+          // 到期当天写时刻：「有效期至 12-15」会让用户以为一整天都能用，
+          // 而相对期券的 expire_at 是秒级的（见优惠券需求 2.4 / 技术文档 4.20.9）
+          expireText: couponExpireText(row.expireAt),
         }));
         const unusable = (res && res.unusable) || [];
         // 已选的券若这单已经用不了（改了份数、加了别的菜），静默取消选择：

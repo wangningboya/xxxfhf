@@ -19,6 +19,8 @@ import com.xxxfhf.meal.coupon.mapper.CouponMapper;
 import com.xxxfhf.meal.coupon.mapper.UserCouponMapper;
 import com.xxxfhf.meal.dict.domain.DictCodes;
 import com.xxxfhf.meal.dict.service.DictService;
+import com.xxxfhf.meal.message.domain.NoticeType;
+import com.xxxfhf.meal.message.service.MessageService;
 import com.xxxfhf.meal.order.domain.Order;
 import com.xxxfhf.meal.order.mapper.OrderMapper;
 import com.xxxfhf.meal.user.domain.AuditStatus;
@@ -29,8 +31,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -85,16 +88,20 @@ public class CouponService {
     private final OrderMapper orderMapper;
     private final DictService dictService;
     private final AuditService auditService;
+    /** 发券成功后给收券人写一条站内消息（无订单，只落站内、不发订阅消息） */
+    private final MessageService messageService;
 
     public CouponService(CouponMapper couponMapper, UserCouponMapper userCouponMapper,
                          UserMapper userMapper, OrderMapper orderMapper,
-                         DictService dictService, AuditService auditService) {
+                         DictService dictService, AuditService auditService,
+                         MessageService messageService) {
         this.couponMapper = couponMapper;
         this.userCouponMapper = userCouponMapper;
         this.userMapper = userMapper;
         this.orderMapper = orderMapper;
         this.dictService = dictService;
         this.auditService = auditService;
+        this.messageService = messageService;
     }
 
     /* ==================== 一、模板 ==================== */
@@ -283,14 +290,18 @@ public class CouponService {
         LocalDateTime now = LocalDateTime.now();
         int granted = 0;
         int duplicated = 0;
+        // 只有**真正插库成功**的人收通知：撞 grant_key 被去重的那个不发第二条
+        List<Long> notified = new ArrayList<>();
+        LocalDateTime startAt = startAtOf(coupon, now);
+        LocalDateTime expireAt = expireAtOf(coupon, now);
         for (Long userId : candidates) {
             UserCoupon item = new UserCoupon();
             item.setCouponId(couponId);
             item.setUserId(userId);
             item.setStatus(CouponState.UNUSED);
             item.setReceivedAt(now);
-            item.setStartAt(startAtOf(coupon, now));
-            item.setExpireAt(expireAtOf(coupon, now));
+            item.setStartAt(startAt);
+            item.setExpireAt(expireAt);
             item.setGrantKey(grantKey(couponId, batch, userId));
             item.setBatchNo(batch);
             item.setReleasedCount(0);
@@ -299,6 +310,7 @@ public class CouponService {
             try {
                 userCouponMapper.insert(item);
                 granted++;
+                notified.add(userId);
             } catch (DuplicateKeyException ex) {
                 // 同批同人已发过（双击提交 / 网络重试）：不报错，计入跳过
                 duplicated++;
@@ -312,9 +324,72 @@ public class CouponService {
         auditService.record(AuditActions.TABLE_COUPON, couponId, AuditActions.COUPON_GRANT,
                 "发放优惠券「" + coupon.getName() + "」：批次 " + batch + "，成功 " + granted
                         + " 张" + (skipped.isEmpty() ? "" : "，跳过 " + skipped.size() + " 人"));
+        notifyGrantedAfterCommit(coupon, notified, startAt, expireAt, now);
         log.info("发放优惠券 id={} 批次={} 成功={} 跳过={} 操作人={}",
                 couponId, batch, granted, skipped.size(), operatorId);
         return new GrantResult(batch, granted, skipped.size(), 0, skipped, List.of());
+    }
+
+    /**
+     * 发券通知：**等事务提交之后**再写，不写在逐人 insert 的循环里。
+     *
+     * <p>两个原因：
+     * <ol>
+     *   <li>{@code recordToUser} 是 {@code REQUIRES_NEW}，在循环里调会**先于券本身提交**。
+     *       券随后回滚（还量、操作记录任一步抛异常）时，用户手机上那条「你有一张券」就是空的；</li>
+     *   <li>只发一次「已发放」的结果，而不是每人一次「正在发」的过程。</li>
+     * </ol>
+     *
+     * <p>没有事务上下文时（直接调用的单测）同步执行，否则消息永远不落。
+     */
+    private void notifyGrantedAfterCommit(Coupon coupon, List<Long> userIds,
+                                          LocalDateTime startAt, LocalDateTime expireAt,
+                                          LocalDateTime now) {
+        if (userIds.isEmpty()) {
+            return;
+        }
+        String title = NoticeType.COUPON_GRANTED.label();
+        String content = grantedText(coupon, startAt, expireAt, now);
+        Runnable write = () -> {
+            for (Long userId : userIds) {
+                messageService.recordToUser(userId, NoticeType.COUPON_GRANTED, title, content);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    write.run();
+                }
+            });
+        } else {
+            write.run();
+        }
+    }
+
+    /**
+     * 发券消息的正文：「券名（减免说明）：日期段，下单时在「我的优惠券」里选它」。
+     *
+     * <p>延迟生效的券**必须写「X 起可用」**：只写区间的话，用户当天收到就去下单，
+     * 会被「这张券 12-10 才生效」拦下来 —— 那是我们文案没交代清楚。
+     *
+     * <p>减免说明复用 {@link CouponCalc#deductionText}，不另写一套：两处一旦分叉，
+     * 消息里写的优惠和卡片上写的就不一样了。
+     */
+    static String grantedText(Coupon coupon, LocalDateTime startAt, LocalDateTime expireAt,
+                              LocalDateTime now) {
+        String name = coupon.getName() == null || coupon.getName().isBlank()
+                ? "优惠券" : coupon.getName();
+        String range;
+        if (startAt != null && startAt.isAfter(now)) {
+            range = startAt.format(DAY_FMT) + " 起可用"
+                    + (expireAt == null ? "" : "，有效期到 " + expireAt.format(DAY_FMT));
+        } else {
+            String from = startAt == null ? now.format(DAY_FMT) : startAt.format(DAY_FMT);
+            range = from + " 至 " + (expireAt == null ? "长期" : expireAt.format(DAY_FMT)) + " 可用";
+        }
+        return name + "（" + CouponCalc.deductionText(coupon) + "）：" + range
+                + "，下单时在「我的优惠券」里选它";
     }
 
     /**
@@ -483,6 +558,17 @@ public class CouponService {
      * 已使用与已过期按发放时间倒序（最近发生的事在前）。
      */
     public MyCoupons mine(Long userId) {
+        return mine(userId, LocalDateTime.now());
+    }
+
+    /**
+     * 同上，时间由调用方给。
+     *
+     * <p>单纯为了让测试能钉住「哪天到期」——「还有几天」「是不是今天到期」全看当前时刻，
+     * 用真实 `now()` 写的断言会随日期漂移，跑到某一天突然红（或更糟：一直绿着但没在测）。
+     * 与 {@code usable(userId, items, now)} 的写法保持一致。
+     */
+    MyCoupons mine(Long userId, LocalDateTime now) {
         List<UserCoupon> all = userCouponMapper.selectList(Wrappers.<UserCoupon>lambdaQuery()
                 .eq(UserCoupon::getUserId, userId)
                 .ne(UserCoupon::getStatus, CouponState.REVOKED)
@@ -492,7 +578,6 @@ public class CouponService {
         }
         Map<Long, Coupon> coupons = couponsOf(all.stream().map(UserCoupon::getCouponId).toList());
         Map<Long, String> orderNos = orderNosOf(all);
-        LocalDateTime now = LocalDateTime.now();
 
         List<MyCouponRow> unused = new ArrayList<>();
         List<MyCouponRow> used = new ArrayList<>();
@@ -505,8 +590,11 @@ public class CouponService {
             }
             // 没核销过的券没有 usedOrderId，不能用它去查 map：
             // 一张都没用过的用户在 orderNosOf 里拿到的是 Map.of()，而不可变 Map 的
-            // get(null) 直接 NPE —— 「我一张券都没用过」这种最常见的状态会让页面 500
-            String orderNo = item.getUsedOrderId() == null ? null : orderNos.get(item.getUsedOrderId());
+            // get(null) 直接 NPE —— 「我一张券都没用过」这种最常见的状态会让页面 500。
+            // 「使用中」的券挂在 lock_order_id 上（核销前 used_order_id 是空的），
+            // 所以取号要 two-step：used 优先，为空退回 lock。
+            Long orderId = item.getUsedOrderId() != null ? item.getUsedOrderId() : item.getLockOrderId();
+            String orderNo = orderId == null ? null : orderNos.get(orderId);
             MyCouponRow row = toMyRow(item, coupon, orderNo, now);
             if (CouponState.USED.equals(item.getStatus())) {
                 used.add(row);
@@ -582,7 +670,7 @@ public class CouponService {
                 continue;
             }
             if (CouponState.LOCKED.equals(item.getStatus())) {
-                unusable.add(lockedRow(item, coupon, items, now));
+                unusable.add(lockedRow(item, coupon, items));
                 continue;
             }
             CouponCalc.Result result = CouponCalc.evaluate(items, coupon,
@@ -919,16 +1007,11 @@ public class CouponService {
     }
 
     private MyCouponRow toMyRow(UserCoupon item, Coupon coupon, String orderNo, LocalDateTime now) {
-        Integer daysLeft = null;
-        if (item.getExpireAt() != null) {
-            // 天数实时算，不存字段、不建任务：存了就要维护，而「还有几天」本来就是随时在变的
-            daysLeft = (int) Math.max(0, Duration.between(now, item.getExpireAt()).toDays());
-        }
         boolean effective = item.getStartAt() == null || !item.getStartAt().isAfter(now);
         return new MyCouponRow(item.getId(), coupon.getId(), coupon.getName(),
                 CouponCalc.deductionText(coupon), CouponCalc.thresholdText(coupon),
                 scopeTextOf(coupon), item.getStatus(), CouponState.label(item.getStatus()),
-                item.getReceivedAt(), item.getStartAt(), item.getExpireAt(), daysLeft,
+                item.getReceivedAt(), item.getStartAt(), item.getExpireAt(),
                 CouponCalc.yuan(coupon.getThresholdAmount() == null ? 0 : coupon.getThresholdAmount()),
                 orderNo, item.getUsedAt(), effective);
     }
@@ -939,8 +1022,7 @@ public class CouponService {
      * <p>直接不返回它，用户会以为系统吞了券；只显示「不可用」，他会反复点。
      */
     private UsableRow lockedRow(UserCoupon item, Coupon coupon,
-                                List<com.xxxfhf.meal.order.domain.OrderItem> items,
-                                LocalDateTime now) {
+                                List<com.xxxfhf.meal.order.domain.OrderItem> items) {
         int apply = CouponCalc.applyAmount(items, coupon);
         return new UsableRow(item.getId(), coupon.getId(), coupon.getName(),
                 CouponCalc.deductionText(coupon), CouponCalc.thresholdText(coupon),
@@ -1007,6 +1089,12 @@ public class CouponService {
         for (UserCoupon row : rows) {
             if (row.getUsedOrderId() != null) {
                 ids.add(row.getUsedOrderId());
+            }
+            // 「使用中」的券还没核销，used_order_id 是空的 —— 它此刻挂的是 lock_order_id。
+            // 只收 used 的话，这类券的卡片永远拿不到单号，用户只看到一个「使用中」，
+            // 既不知道是哪一单、也不知道这券还能不能回来。
+            if (row.getLockOrderId() != null) {
+                ids.add(row.getLockOrderId());
             }
         }
         if (ids.isEmpty()) {
@@ -1120,28 +1208,21 @@ public class CouponService {
      * 我的券卡片。
      *
      * @param startAt   生效时刻；{@code effective = false} 时卡片上要写「X 月 X 日生效」
+     * @param expireAt  到期时刻，**带时分秒**。「还有几天 / 是不是今天」由前端从它算
      * @param effective 此刻是否已生效（生效日之前不能用，但仍要在「未使用」页签里看得见）
      */
     public record MyCouponRow(Long itemId, Long couponId, String name, String deductionText,
                               String thresholdText, String scopeText, String status,
                               String statusLabel, LocalDateTime receivedAt, LocalDateTime startAt,
-                              LocalDateTime expireAt, Integer daysLeft, String thresholdYuan,
+                              LocalDateTime expireAt, String thresholdYuan,
                               String orderNo, LocalDateTime usedAt, boolean effective) {
 
-        /** 临期标记：3 天内到期才标，其余为空。天数每次进页面实时算 */
-        public String expireHint() {
-            if (daysLeft == null || !CouponState.UNUSED.equals(status)) {
-                return "";
-            }
-            if (!effective) {
-                // 未生效的券不提示「还有几天过期」—— 用户此刻关心的是「哪天能用」
-                return "";
-            }
-            if (daysLeft <= 0) {
-                return "今天到期";
-            }
-            return daysLeft <= 3 ? "还有 " + daysLeft + " 天过期" : "";
-        }
+        /**
+         * 临期文案与天数**都不在这里**：`expire_at` 本来就是绝对时刻，
+         * 「还有几天」「是不是今天」「几点到期」全由前端 `utils/format.js` 的
+         * `couponExpireHint()` 从它算出来。服务端再下发 `daysLeft` / `expireToday`
+         * 就是把同一件事算两遍 —— 手机时钟与服务器差几小时时，两边会各说一句。
+         */
 
         /** 生效提示：未生效才返回「12-10 生效」，已生效返回空串 */
         public String effectiveHint() {
@@ -1155,7 +1236,7 @@ public class CouponService {
         MyCouponRow expired() {
             return new MyCouponRow(itemId, couponId, name, deductionText, thresholdText, scopeText,
                     CouponState.EXPIRED, CouponState.label(CouponState.EXPIRED), receivedAt, startAt,
-                    expireAt, daysLeft, thresholdYuan, orderNo, usedAt, effective);
+                    expireAt, thresholdYuan, orderNo, usedAt, effective);
         }
     }
 
@@ -1164,11 +1245,11 @@ public class CouponService {
                             List<MyCouponRow> expired, int availableCount, int totalCount) {
     }
 
-    /** 确认页的一张可用/不可用券 */
+    /** 确认页的一张可用/不可用券。`expireAt` 带时分秒，到期当天的措辞由前端拼 */
     public record UsableRow(Long itemId, Long couponId, String name, String deductionText,
                             String thresholdText, String scopeText, LocalDateTime expireAt,
-                            boolean usable, String reason, int applyAmount, int discountAmount,
-                            int shortfall, int thresholdAmount) {
+                            boolean usable, String reason, int applyAmount,
+                            int discountAmount, int shortfall, int thresholdAmount) {
     }
 
     /**
