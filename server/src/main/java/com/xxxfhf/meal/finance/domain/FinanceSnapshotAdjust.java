@@ -47,6 +47,17 @@ public class FinanceSnapshotAdjust {
     public static final String FIELD_PAY_METHOD = "pay_method";
     public static final String FIELD_STATUS = "status";
 
+    /**
+     * 优惠金额（券）。
+     *
+     * <p>为什么也进差异留痕：结账后若有人改了订单的优惠（补用券 / 撤销优惠），
+     * 营业额会变，而差异清单里若找不到这一行，商家只能看到「变动 -3」却不知道是谁改的。
+     */
+    public static final String FIELD_DISCOUNT_AMOUNT = "discount_amount";
+
+    /** 实收金额：结账后补填或改实收，同样要留痕，否则收付差额会莫名变化 */
+    public static final String FIELD_RECEIVED_AMOUNT = "received_amount";
+
     @TableId(type = IdType.AUTO)
     private Long id;
 

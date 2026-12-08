@@ -45,6 +45,8 @@ function buildCan(permissions) {
     config: has('config.manage'),
     // 打印不新增权限项：打印只是把屏幕上已有的信息落到纸上，权限口径与看单一致
     printTag: has('order.view') || has('order.accept'),
+    // 券：看与动分两级，任一权限即可见入口；建/发/撤仍由服务端按 coupon.manage 把关
+    coupon: has('coupon.view') || has('coupon.manage'),
   };
 }
 

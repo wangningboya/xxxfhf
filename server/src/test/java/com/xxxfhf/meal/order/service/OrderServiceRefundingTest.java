@@ -105,7 +105,10 @@ class OrderServiceRefundingTest {
     void setUp() {
         service = new OrderService(orderMapper, menuMapper, addressService, userMapper, clock,
                 configService, numberService, accessGuard, notifyService, dictService,
-                statusLogService, contentSecurity, qrCodeService, snapshotService, auditService);
+                statusLogService, contentSecurity, qrCodeService, snapshotService, auditService,
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponService.class),
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class),
+                comboMapperStub());
 
         order = new Order();
         order.setId(ORDER_ID);
@@ -218,5 +221,22 @@ class OrderServiceRefundingTest {
 
         assertNull(view.refundMethodLabel());
         assertNull(view.refundReasonLabel());
+    }
+
+    /**
+     * 盒饭分类查询的桩。
+     *
+     * <p>下单要把 {@code category_code} 落进 {@code items[].category}（分类券靠它判适用范围），
+     * 这些用例都不关心具体分类，返回空表即可 —— 目录里查不到就落 null，
+     * 归入「未分类」，与历史订单没有分类快照是同一种语义。
+     */
+    @SuppressWarnings("unchecked")
+    private static com.xxxfhf.meal.goods.mapper.ComboMapper comboMapperStub() {
+        com.xxxfhf.meal.goods.mapper.ComboMapper mapper =
+                org.mockito.Mockito.mock(com.xxxfhf.meal.goods.mapper.ComboMapper.class);
+        org.mockito.Mockito.lenient()
+                .when(mapper.selectBatchIds(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Collections.emptyList());
+        return mapper;
     }
 }

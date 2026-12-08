@@ -69,6 +69,19 @@
           另 {{ overview.missingCostOrderCount }} 单缺成本，未计入
         </div>
       </div>
+      <!--
+        券让利（v3.91）：营业额是券后净已收，光看它看不出做了多少让步。
+        这一格不参与毛利 —— 毛利算的是商品成本，让利是「少收的钱」，两者不是一回事，
+        混在一起会得出「发券亏了钱」这种过度结论。
+      -->
+      <div class="card">
+        <div class="card-label">券让利</div>
+        <div class="card-value">{{ overview ? money(overview.discountAmount) : '—' }}</div>
+        <div class="card-sub">券抵扣合计，已从营业额里扣掉</div>
+        <div v-if="overview && overview.discountAmount > 0" class="card-note">
+          不含配送费 · 只算已接单及之后的有效单
+        </div>
+      </div>
     </div>
 
     <!-- 趋势 -->
@@ -189,6 +202,7 @@
     <div class="muted footnote">
       销量与区域按当前订单；毛利按各供餐日生效成本（改菜价不翻旧账）；缺成本的盒饭显示「—」，
       不按 0 计入。客单价的分母是「已收到钱的单数」，与订单数不是同一个数。
+      「券让利」是券抵扣的合计，它已经从营业额里扣掉了，不重复计入成本。
     </div>
   </div>
 </template>
@@ -477,7 +491,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 五张卡：写死 4 列会让第五张孤零零占半个屏，auto-fit 让它自己排满一行 */
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 12px;
   margin: 12px 0 4px;
 }
@@ -515,6 +530,12 @@ onBeforeUnmount(() => {
   margin-top: 4px;
   font-size: 12px;
   color: var(--el-color-warning);
+}
+
+.card-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
 }
 
 .block {

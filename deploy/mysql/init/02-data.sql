@@ -27,7 +27,8 @@ VALUES ('商家',
                 'prep.view', 'prep.export',
                 'order.payment', 'finance.view',
                 'config.manage', 'role.manage', 'dict.manage',
-                'audit.view', 'task.view'
+                'audit.view', 'task.view',
+                'coupon.manage', 'coupon.view'
         ),
         1)
 ON DUPLICATE KEY UPDATE `permissions` = VALUES(`permissions`), `builtin` = VALUES(`builtin`);

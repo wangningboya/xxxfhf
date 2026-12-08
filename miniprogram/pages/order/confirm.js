@@ -68,6 +68,16 @@ function requestSubscribe(deliveryType) {
   });
 }
 
+/**
+ * 「优惠」行右侧的文案。
+ *
+ * 0 张可用时也要把这一行显示出来（写「暂无可用券」）：直接藏掉整行，
+ * 用户会以为系统没有券这回事，或者以为自己的券被吞了。
+ */
+function couponRowText(usableCount) {
+  return usableCount ? usableCount + ' 张可用' : '暂无可用券';
+}
+
 Page({
   data: {
     serveDate: '',
@@ -77,6 +87,17 @@ Page({
     deliveryFee: 0,
     deliveryFeeText: '0.00',
     totalAmountText: '0.00',
+
+    /* ---------- 优惠券 ---------- */
+    /** 本单可用 / 不可用券（服务端试算，与下单同一个 CouponCalc） */
+    coupons: { usableCount: 0, bestDiscount: 0, usable: [], unusable: [] },
+    /** 选中的券实例 ID；null = 不用券 */
+    couponItemId: null,
+    discountAmount: 0,
+    discountText: '0.00',
+    couponPanel: false,
+    /** 「优惠」行右侧文案 */
+    couponRowText: '暂无可用券',
 
     deliveryType: 'pickup',
     pickupSlots: [],
@@ -135,7 +156,106 @@ Page({
       this.loadAddress();
       this.checkCutoff();
       this.recalc();
+      this.loadCoupons(lines);
     });
+  },
+
+  /**
+   * 拉本单的可用 / 不可用券。
+   *
+   * 传的是**购物车（盒饭 + 份数 + 规格）而不是金额**：金额由服务端按菜单快照价重算，
+   * 让前端传金额等于把定价权交给客户端。试算与下单走同一个 CouponCalc，
+   * 所以「页面减 3 元、提交后减 2 元」这种最招投诉的不一致不会出现。
+   *
+   * @param {Array} lines 已校准过的明细行（与提交时的 items 同源）
+   */
+  loadCoupons(lines) {
+    const items = (lines || []).map((line) => ({
+      comboId: line.comboId,
+      qty: line.qty,
+      optionIds: line.optionIds,
+    }));
+    if (!items.length || !this.data.serveDate) {
+      return Promise.resolve();
+    }
+    return request({
+      url: '/coupon/usable',
+      method: 'POST',
+      data: { serveDate: this.data.serveDate, items },
+    })
+      .then((res) => {
+        // 金额分转元在页面里预先算好：WXML 里做除法会得到 2.5 这样的浮点数，
+        // 尾差（0.1 + 0.2）会直接显示给用户
+        const usable = ((res && res.usable) || []).map((row) => ({
+          ...row,
+          offText: yuan(row.discountAmount),
+          expireText: row.expireAt ? String(row.expireAt).slice(0, 10) : '',
+        }));
+        const unusable = (res && res.unusable) || [];
+        // 已选的券若这单已经用不了（改了份数、加了别的菜），静默取消选择：
+        // 留着它会一路带到提交，然后被服务端打回，用户还得退回来重选一次
+        // itemId 服务端按字符串下发，比较必须先归一到同类型，否则严格相等永远落空
+        const picked = this.data.couponItemId
+          ? usable.find((row) => String(row.itemId) === String(this.data.couponItemId))
+          : null;
+        this.setData({
+          coupons: {
+            usableCount: (res && res.usableCount) || 0,
+            bestDiscount: (res && res.bestDiscount) || 0,
+            usable,
+            unusable,
+          },
+          couponItemId: picked ? picked.itemId : null,
+          discountAmount: picked ? picked.discountAmount : 0,
+          discountText: yuan(picked ? picked.discountAmount : 0),
+          couponRowText: couponRowText((res && res.usableCount) || 0),
+        });
+        this.recalc();
+      })
+      .catch(() => {
+        // 券列表拉不到不该挡住下单：按「不用券」继续，提交时带 couponItemId=null
+        this.setData({ couponItemId: null, discountAmount: 0, discountText: '0.00' });
+        this.recalc();
+      });
+  },
+
+  /** 弹层内点击不穿透到遮罩（遮罩上绑了关闭） */
+  noop() {
+  },
+
+  onOpenCoupon() {
+    if (this.data.cutoff) {
+      return;
+    }
+    this.setData({ couponPanel: true });
+  },
+
+  onCloseCoupon() {
+    this.setData({ couponPanel: false });
+  },
+
+  /** 选一张：不自动、只按用户点的来。自动替用户选一张快过期的，等于替他做了决定 */
+  onPickCoupon(e) {
+    // itemId 服务端按字符串契约下发（IdJsonConfig），保持字符串比较；
+    // 转成 Number 一方面与字符串 itemId 严格比较永远不等（点了没反应），
+    // 另一方面长 id 会超出 JS 安全整数丢精度
+    const itemId = String(e.currentTarget.dataset.id);
+    const row = this.data.coupons.usable.find((item) => String(item.itemId) === itemId);
+    if (!row) {
+      return;
+    }
+    this.setData({
+      couponItemId: itemId,
+      discountAmount: row.discountAmount,
+      discountText: yuan(row.discountAmount),
+      couponPanel: false,
+    });
+    this.recalc();
+  },
+
+  onClearCoupon() {
+    this.setData({ couponItemId: null, discountAmount: 0, discountText: '0.00', couponPanel: false });
+    this.recalc();
   },
 
   /**
@@ -279,13 +399,14 @@ Page({
   recalc() {
     const deliveryFee = this.data.deliveryType === 'delivery' ? this.data.deliveryFee : 0;
     const cart = cartUtil.load();
-    const total = cartUtil.goodsAmount(cart) + deliveryFee;
+    // 合计 = 商品 + 配送费 − 优惠。优惠额由服务端试算给出，页面不自己按券面再算一遍
+    const total = cartUtil.goodsAmount(cart) + deliveryFee - this.data.discountAmount;
     const canSubmit = !this.data.cutoff && (this.data.deliveryType === 'delivery'
       ? !!this.data.address
       : !!this.data.pickupSlot);
     this.setData({
       deliveryFeeText: yuan(deliveryFee),
-      totalAmountText: yuan(total),
+      totalAmountText: yuan(total < 0 ? 0 : total),
       canSubmit,
     });
   },
@@ -356,6 +477,7 @@ Page({
         qty: line.qty,
         optionIds: line.optionIds,
       })),
+      couponItemId: this.data.couponItemId,
     };
 
     request({ url: '/order', method: 'POST', data })
@@ -367,8 +489,13 @@ Page({
       .catch((err) => {
         wx.hideLoading();
         app.toastError(err);
-        // 份数被抢完这类错误，退回去让用户重新选
         this.setData({ submitting: false });
+        // 券刚被别的订单用掉 / 恰好过期：刷新券列表并取消选择，
+        // 让用户看到「这张券不能用了」而不是反复点提交。
+        // **不自动换一张** —— 换一张等于替他花钱
+        if (this.data.couponItemId) {
+          this.loadCoupons(this.data.lines);
+        }
       });
   },
 });

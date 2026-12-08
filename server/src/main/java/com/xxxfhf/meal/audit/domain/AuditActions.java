@@ -38,6 +38,8 @@ public final class AuditActions {
     public static final String TABLE_ROLE = "role";
     /** 数据字典（类型与项） */
     public static final String TABLE_DICT = "dict";
+    /** 优惠券模板与发放 */
+    public static final String TABLE_COUPON = "coupon";
 
     /* ---------------- 地址 ---------------- */
 
@@ -125,6 +127,17 @@ public final class AuditActions {
     public static final String DICT_ITEM_STATUS = "dict.item.status";
     public static final String DICT_ITEM_DELETE = "dict.item.delete";
 
+    /* ---------------- 优惠券 ---------------- */
+
+    public static final String COUPON_CREATE = "coupon.create";
+    public static final String COUPON_UPDATE = "coupon.update";
+    /** 启停发券：`ACTIVE ↔ STOPPED`。停发只影响新发放，已发出的券照常可用 */
+    public static final String COUPON_STATUS = "coupon.status";
+    /** 手动发券：一次提交记一条，摘要带券名、批次号与人数 */
+    public static final String COUPON_GRANT = "coupon.grant";
+    /** 撤回未使用的券：必填原因，逐张记 */
+    public static final String COUPON_REVOKE = "coupon.revoke";
+
     /** 筛选下拉用；顺序即页面展示顺序，按业务域成组 */
     private static final List<Action> ALL = List.of(
             new Action(ADDRESS_CREATE, "新增地址", TABLE_ADDRESS),
@@ -172,7 +185,12 @@ public final class AuditActions {
             new Action(DICT_TYPE_DELETE, "删除字典类型", TABLE_DICT),
             new Action(DICT_ITEM_SAVE, "保存字典项", TABLE_DICT),
             new Action(DICT_ITEM_STATUS, "字典项启停用", TABLE_DICT),
-            new Action(DICT_ITEM_DELETE, "删除字典项", TABLE_DICT)
+            new Action(DICT_ITEM_DELETE, "删除字典项", TABLE_DICT),
+            new Action(COUPON_CREATE, "新建优惠券", TABLE_COUPON),
+            new Action(COUPON_UPDATE, "修改优惠券", TABLE_COUPON),
+            new Action(COUPON_STATUS, "优惠券启停发", TABLE_COUPON),
+            new Action(COUPON_GRANT, "发放优惠券", TABLE_COUPON),
+            new Action(COUPON_REVOKE, "撤回优惠券", TABLE_COUPON)
     );
 
     private AuditActions() {
@@ -206,7 +224,8 @@ public final class AuditActions {
             java.util.Map.entry(TABLE_MENU, "每日菜单"),
             java.util.Map.entry(TABLE_CONFIG, "配置"),
             java.util.Map.entry(TABLE_ROLE, "角色"),
-            java.util.Map.entry(TABLE_DICT, "数据字典")
+            java.util.Map.entry(TABLE_DICT, "数据字典"),
+            java.util.Map.entry(TABLE_COUPON, "优惠券")
     );
 
     /** 对象表中文名；未登记的原样返回，避免页面出现空白 */

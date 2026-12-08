@@ -216,7 +216,9 @@ CREATE TABLE IF NOT EXISTS `order` (
     `goods_amount`     INT         NOT NULL DEFAULT 0 COMMENT '商品金额（分）',
     `spec_amount`      INT         NOT NULL DEFAULT 0 COMMENT '规格差价合计（分），当前为 0',
     `delivery_fee`     INT         NOT NULL DEFAULT 0 COMMENT '配送费（分）',
-    `total_amount`     INT         NOT NULL DEFAULT 0 COMMENT '合计（分）',
+    `discount_amount`  INT         NOT NULL DEFAULT 0 COMMENT '优惠金额（分），未用券为 0。快照，改券模板不回写',
+    `total_amount`     INT         NOT NULL DEFAULT 0 COMMENT '券后应付（分）= goods + spec + delivery − discount。下单时快照，回写即账变形',
+    `received_amount`  INT                  DEFAULT NULL COMMENT '实收金额（分）：商家确认收款时填，默认为 total_amount。**不进六桶**，只用于渠道汇总与收付差额',
     `status`           VARCHAR(24) NOT NULL COMMENT 'pending_accept/accepted/ready(自取=待取餐，配送=配送中)/completed/cancelled/rejected',
     `cancel_requested` TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '取消申请中，为 1 时禁止接单',
     `cancel_request`   JSON                 DEFAULT NULL COMMENT '取消申请与处理结果',
@@ -556,6 +558,10 @@ CREATE TABLE IF NOT EXISTS `finance_snapshot_order` (
     `pay_status`    VARCHAR(16) NOT NULL COMMENT '结账那一刻的收款状态',
     `refund_amount` INT         NOT NULL DEFAULT 0 COMMENT '结账那一刻的实际退款额（分）',
     `pay_method`    VARCHAR(64)          DEFAULT NULL COMMENT '结账那一刻的收款方式',
+    -- 下面两列是优惠券同轮补的：不补的话切到历史版本看到的是「这单 15 元」，
+    -- 而当时页面明明写 12 元 —— 版本下拉就成了装饰，这正是单独存明细要避免的事
+    `discount_amount` INT       NOT NULL DEFAULT 0 COMMENT '结账那一刻的优惠金额（分）',
+    `received_amount` INT                DEFAULT NULL COMMENT '结账那一刻的实收金额（分）；为空表示当时未填，按 total_amount 对待',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_snapshot_order` (`snapshot_id`, `order_id`),
     KEY `idx_snapshot_order_no` (`order_no`)
@@ -589,6 +595,102 @@ CREATE TABLE IF NOT EXISTS `finance_snapshot_adjust` (
     KEY `idx_adjust_date` (`serve_date`),
     KEY `idx_adjust_order_no` (`order_no`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='结账后的差异调整（补收 / 改账）';
+
+-- -----------------------------------------------------------------------------
+-- 20. 优惠券模板 coupon（见 优惠券需求.md）
+--
+-- 券**模板**：一种券一行。「满减 / 无门槛直减 / 折扣」在业务上三个名字，
+-- 在数据上只有两个参数：threshold_amount（门槛，0 = 无门槛）与
+-- deduction_mode（AMOUNT 固定额 / RATE 折扣率）。分三张表等于把
+-- 状态机、锁放、发放、核销、对账整套抄三遍，抄三遍迟早漏改一份。
+--
+-- grant_type 只回答「这张券**有没有**自动发放规则」（本期只有 MANUAL），
+-- **不约束每一张券是谁发的** —— 设了自动规则的券，商家照样可以手动补发，
+-- 来路记在 user_coupon.operator_id。这两件事曾被写成必须一致，那是个自造的死结：
+-- 手动补发一张自动券时，填模板值会与系统已发的那张撞 grant_key，填实际值又违反一致性。
+--
+-- issued_qty 是「已发出」的计数列，发放时条件更新：
+--   UPDATE coupon SET issued_qty = issued_qty + N
+--    WHERE id = ? AND (total_qty = 0 OR issued_qty + N <= total_qty)
+-- 影响行数 = 0 即超量，整批拒绝（不做部分发放，否则商家不知道到底差几张）。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `coupon` (
+    `id`                  BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `name`                VARCHAR(50)  NOT NULL COMMENT '券名，用户端原样展示；系统不自动拼接',
+    `deduction_mode`      VARCHAR(16)  NOT NULL COMMENT 'AMOUNT 固定金额 / RATE 折扣率',
+    `threshold_amount`    INT          NOT NULL DEFAULT 0 COMMENT '门槛（分），0 = 无门槛；只为 0 时才是直减券',
+    `discount_amount`     INT                   DEFAULT NULL COMMENT '固定减免（分），AMOUNT 时必填 > 0',
+    `discount_percent`    INT                   DEFAULT NULL COMMENT '折扣率，90 = 9 折，取值 1~99；RATE 时必填',
+    `max_discount_amount` INT                   DEFAULT NULL COMMENT '折扣券封顶（分），为空 = 不封顶',
+    `scope_type`          VARCHAR(16)  NOT NULL DEFAULT 'ALL' COMMENT 'ALL 全部商品 / CATEGORY 指定分类',
+    `scope_values`        VARCHAR(200)          DEFAULT NULL COMMENT '分类字典**存值**逗号分隔（bento,homemade），不存项 ID',
+    `total_qty`           INT          NOT NULL DEFAULT 0 COMMENT '发行总量（张），0 = 不限',
+    `issued_qty`          INT          NOT NULL DEFAULT 0 COMMENT '已发出张数，发放时条件更新',
+    `per_user_limit`      INT          NOT NULL DEFAULT 0 COMMENT '每人限领（张），0 = 不限；按「持有且未过期未撤回」计',
+    `valid_type`          VARCHAR(16)  NOT NULL COMMENT 'FIXED 固定起止 / RELATIVE 领取后生效（可延迟 delay_days 天）',
+    `valid_start`         DATE                  DEFAULT NULL COMMENT 'FIXED 起，含当天',
+    `valid_end`           DATE                  DEFAULT NULL COMMENT 'FIXED 止，按当天 23:59:59 计',
+    `valid_days`          INT                   DEFAULT NULL COMMENT 'RELATIVE 用：**生效后** N 天有效，1~365，按 24 小时计（不是自然日）。语义不是「领取后 N 天」——delay_days=0 时两者等价',
+    `delay_days`          INT          NOT NULL DEFAULT 0 COMMENT 'RELATIVE 的生效延迟天数：0 = 领取即生效，1~365，按 24 小时计。只决定哪天开始能用，不吃 valid_days 的时长；FIXED 恒 0',
+    `grant_type`          VARCHAR(16)  NOT NULL DEFAULT 'MANUAL' COMMENT 'MANUAL 无自动规则（本期唯一）/ NEWBIE / ORDER_COUNT（后两个未实现）',
+    `status`              VARCHAR(16)  NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT 草稿 / ACTIVE 进行中 / STOPPED 已停发。停发只影响新发放，已发出的券照常可用',
+    `remark`              VARCHAR(200)          DEFAULT NULL COMMENT '内部备注，用户端不可见',
+    `created_by`          BIGINT                DEFAULT NULL COMMENT '创建人 userId',
+    `created_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_coupon_status_grant` (`status`, `grant_type`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='优惠券模板';
+
+-- -----------------------------------------------------------------------------
+-- 21. 用户券 user_coupon（见 优惠券需求.md 第四章）
+--
+-- 券的**实例**：一张券发给一个人一行。状态机、锁放、核销都在这里。
+--
+-- 状态机五个态，后三个是终态、**不能改回 UNUSED**：
+--   UNUSED 可用 → LOCKED 被订单占用 → USED 已核销
+--                                  ↘ （订单取消/拒单）回 UNUSED，或（固定期券已过节）EXPIRED
+--   UNUSED → EXPIRED（过期任务）/ REVOKED（商家撤回）
+-- 要补偿用户就再发一张新的：改状态会让「这张券到底何时被用掉」永久失真。
+--
+-- grant_key 唯一键是发放幂等的**唯一依靠**（双击「发放」只落一行）。
+-- 它的前缀由**发起者**决定，与模板 grant_type 无关：
+--   商家手动发  manual:{couponId}:{batchNo}:{userId}   ← 同批同人只一行
+--   系统自动发  newbie:{couponId}:{userId} / count:{couponId}:{userId}:{周期键}  ← 本期不产生
+--
+-- start_at / expire_at 在发放时算好写死，判定只看这两列、不回查模板：
+-- 模板改了有效期时长或延迟天数，已发出的券不受影响。
+--   FIXED    start_at = valid_start 00:00      expire_at = valid_end 23:59:59
+--   RELATIVE start_at = 领取 + delay_days 天    expire_at = start_at + valid_days 天
+-- 相对有效期券被退回时**顺延被锁定的时长**（两列一起 + 释放时刻 − locked_at），
+-- 不能写成「now + 原 N 天」—— 那样反复下单-取消就能让一张券永久续命，等于无限券；
+-- 只推 expire_at 不推 start_at 是同一种续命的另一种写法。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `user_coupon` (
+    `id`             BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `coupon_id`      BIGINT      NOT NULL COMMENT '所属模板',
+    `user_id`        BIGINT      NOT NULL COMMENT '归属用户；顾客与商家账号都可以',
+    `status`         VARCHAR(16) NOT NULL DEFAULT 'UNUSED' COMMENT 'UNUSED/LOCKED/USED/EXPIRED/REVOKED；后三个终态不可逆',
+    `received_at`    DATETIME    NOT NULL COMMENT '发放时刻',
+    `start_at`       DATETIME    NOT NULL COMMENT '生效时刻，发放时算好写死：FIXED=valid_start 00:00 / RELATIVE=领取+delay_days 天。未到这一刻即「未生效」：不能锁券、不进可用列表、不计角标',
+    `expire_at`      DATETIME    NOT NULL COMMENT '到期时刻，发放时算好写死（RELATIVE = start_at + valid_days 天）；判定只看 start_at / expire_at 两列',
+    `grant_key`      VARCHAR(80) NOT NULL COMMENT '发放幂等键，唯一。前缀由发起者决定，与模板 grant_type 无关',
+    `batch_no`       VARCHAR(32)          DEFAULT NULL COMMENT '手动发券批次号；一次提交一个',
+    `lock_order_id`  BIGINT               DEFAULT NULL COMMENT '占用它的订单；UNUSED 时为空',
+    `locked_at`      DATETIME             DEFAULT NULL COMMENT '锁定时刻；退回时用它算顺延时长',
+    `used_order_id`  BIGINT               DEFAULT NULL COMMENT '核销的订单',
+    `used_at`        DATETIME             DEFAULT NULL COMMENT '核销时刻',
+    `released_count` INT         NOT NULL DEFAULT 0 COMMENT '被退回次数；仅观测用，不参与任何校验',
+    `operator_id`    BIGINT      NOT NULL DEFAULT 0 COMMENT '这一张券**谁发的**：0 = 系统，非 0 = 商家 user_id（同时是撤回操作人）。来源只认这一列',
+    `revoke_reason`  VARCHAR(200)         DEFAULT NULL COMMENT '撤回原因（内部可见，不发给用户）；仅撤回时写入，其余状态为空',
+    `created_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_coupon_grant` (`grant_key`),
+    KEY `idx_uc_user_status_expire` (`user_id`, `status`, `expire_at`),
+    KEY `idx_uc_coupon_status` (`coupon_id`, `status`),
+    KEY `idx_uc_lock_order` (`lock_order_id`),
+    KEY `idx_uc_status_expire` (`status`, `expire_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT ='用户券实例（状态机与锁放）';
 
 -- -----------------------------------------------------------------------------
 -- 定时任务执行记录（P0-4）

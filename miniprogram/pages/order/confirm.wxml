@@ -81,6 +81,16 @@
       <text>配送费</text>
       <text>¥{{deliveryFeeText}}</text>
     </view>
+    <!-- 券：没有可用券时也保留这一行（写「暂无可用券」）。
+         藏掉整行，用户会以为系统吞了他的券 / 没有券这回事 -->
+    <view class="sum-row sum-coupon" bindtap="onOpenCoupon">
+      <text>优惠券</text>
+      <view class="coupon-entry">
+        <text class="coupon-value" wx:if="{{couponItemId}}">−¥{{discountText}}</text>
+        <text class="coupon-none" wx:else>{{couponRowText}}</text>
+        <text class="arrow">›</text>
+      </view>
+    </view>
     <view class="sum-row sum-total">
       <text>合计</text>
       <text class="sum-amount">¥{{totalAmountText}}</text>
@@ -101,6 +111,50 @@
       bindtap="onSubmit"
     >
       {{submitting ? '提交中…' : '提交订单'}}
+    </view>
+  </view>
+
+  <!-- 选券弹层：可用与不可用两组都列出来，不可用的写明原因。
+       只给可用券，用户会以为系统吞了券；只给一个灰掉的按钮，他不知道差在哪 -->
+  <view class="mask" wx:if="{{couponPanel}}" bindtap="onCloseCoupon">
+    <view class="panel" catchtap="noop">
+      <view class="panel-title">选择优惠券</view>
+      <scroll-view class="panel-body" scroll-y>
+        <view wx:if="{{coupons.usable.length}}">
+          <view class="group-title">可用（{{coupons.usableCount}}）</view>
+          <view
+            class="coupon-row {{couponItemId === item.itemId ? 'coupon-row-active' : ''}}"
+            wx:for="{{coupons.usable}}"
+            wx:key="itemId"
+            data-id="{{item.itemId}}"
+            bindtap="onPickCoupon"
+          >
+            <view class="coupon-row-main">
+              <view class="coupon-row-name">{{item.name}}</view>
+              <view class="coupon-row-desc">{{item.thresholdText}} · {{item.scopeText}}</view>
+              <view class="coupon-row-expire">有效期至 {{item.expireText}}</view>
+            </view>
+            <view class="coupon-row-off">−¥{{item.offText}}</view>
+          </view>
+        </view>
+        <view wx:if="{{coupons.unusable.length}}">
+          <view class="group-title">不可用（{{coupons.unusable.length}}）</view>
+          <view class="coupon-row coupon-row-dim" wx:for="{{coupons.unusable}}" wx:key="itemId">
+            <view class="coupon-row-main">
+              <view class="coupon-row-name">{{item.name}}</view>
+              <!-- 混装单会走到这里：「本单可用金额 ¥12，未满 ¥20」比一句「不可用」有用得多 -->
+              <view class="coupon-row-reason">{{item.reason}}</view>
+            </view>
+          </view>
+        </view>
+        <view class="panel-empty" wx:if="{{!coupons.usable.length && !coupons.unusable.length}}">
+          暂时没有优惠券
+        </view>
+      </scroll-view>
+      <view class="panel-actions">
+        <view class="panel-btn panel-ghost" bindtap="onClearCoupon">不使用优惠券</view>
+        <view class="panel-btn" bindtap="onCloseCoupon">关闭</view>
+      </view>
     </view>
   </view>
 </view>

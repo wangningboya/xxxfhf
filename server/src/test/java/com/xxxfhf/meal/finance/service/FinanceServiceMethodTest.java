@@ -113,11 +113,16 @@ class FinanceServiceMethodTest {
                 .orElseThrow(() -> new AssertionError("渠道表里没有 " + method + " 这一行"));
     }
 
-    /** 每个用例都钉一次：渠道净额之和必须等于六桶的净已收 */
+    /**
+     * 每个用例都钉一次：渠道净额之和 = 净已收 + 收付差额。
+     *
+     * <p>不是「= 净已收」：券上线后实收金额可能与应收不一致（用户付了原价）。
+     * 渠道汇总必须用真实到账去对账单，而六桶只认应收 —— 两者差的正是「收付差额」。
+     */
     private static void assertSelfProving(FinanceService.FinanceSummary summary) {
         int sum = summary.byMethod().stream().mapToInt(FinanceService.MethodSummary::netAmount).sum();
-        assertEquals(summary.check().netReceived(), sum,
-                "渠道净额合计与「净已收」不一致，这张表就不能自证");
+        assertEquals(summary.check().netReceived() + summary.payDelta().amount(), sum,
+                "渠道净额合计与「净已收 + 收付差额」不一致，这张表就不能自证");
     }
 
     /* ==================== 用例 ==================== */
@@ -399,6 +404,85 @@ class FinanceServiceMethodTest {
 
         // 一单一次查询 = N+1：日期里几十单时，打开对账页会变成几十次往返
         verify(statusLogMapper, times(1)).selectList(any());
+    }
+
+    /* ==================== 收付差额（券上线后） ==================== */
+
+    @Test
+    @DisplayName("用户付了原价：渠道按实收 15 元记，六桶仍按应收 12 元，差额 3 元单列")
+    void overpaidIsChannelledButNotInBuckets() {
+        Order order = order(1, PayStatus.PAID, "wechat", 1200);
+        order.setDiscountAmount(300);
+        order.setReceivedAmount(1500);
+
+        FinanceService.FinanceSummary summary = summarize(order);
+
+        // 六桶一分不改：勾稽仍然是 1200 − 1200 = 0，多收的钱不是错账
+        assertEquals(1200, summary.check().netReceivable());
+        assertEquals(1200, summary.check().netReceived());
+        assertEquals(0, summary.check().difference());
+        // 渠道这一列必须跟微信账单对得上，所以是 15 元
+        assertEquals(1500, row(summary, "wechat").receivedAmount());
+        // 差额单列
+        assertEquals(300, summary.payDelta().amount());
+        assertEquals(1, summary.payDelta().count());
+        assertEquals(1200, summary.payDelta().rows().get(0).receivable());
+        assertEquals(1500, summary.payDelta().rows().get(0).received());
+        assertTrue(summary.payDelta().rows().get(0).over());
+        assertSelfProving(summary);
+    }
+
+    @Test
+    @DisplayName("少收：实收 10 元应收 12 元，差额 −2 元，渠道净额跟着少")
+    void underpaidIsNegativeDelta() {
+        Order order = order(1, PayStatus.PAID, "cash", 1200);
+        order.setReceivedAmount(1000);
+
+        FinanceService.FinanceSummary summary = summarize(order);
+
+        assertEquals(-200, summary.payDelta().amount());
+        assertFalse(summary.payDelta().rows().get(0).over());
+        assertEquals(1000, row(summary, "cash").receivedAmount());
+        // 六桶仍按应收算，勾稽不受影响
+        assertEquals(1200, summary.check().netReceived());
+        assertSelfProving(summary);
+    }
+
+    @Test
+    @DisplayName("转待退款后差额不能凭空消失：钱确实进来过，只是已经许出去要还")
+    void deltaSurvivesRefunding() {
+        Order order = order(1, PayStatus.REFUNDING, "wechat", 1200);
+        order.setReceivedAmount(1500);
+
+        FinanceService.FinanceSummary summary = summarize(order);
+
+        assertEquals(300, summary.payDelta().amount(),
+                "只在 paid 上算差额，会让一单转待退款后「多收的钱」看起来被系统吞了");
+    }
+
+    @Test
+    @DisplayName("历史单没有实收字段：按应收对待，差额为 0、不产生噪音")
+    void legacyOrderHasNoDelta() {
+        Order order = order(1, PayStatus.PAID, "cash", 1200);
+
+        FinanceService.FinanceSummary summary = summarize(order);
+
+        assertEquals(0, summary.payDelta().amount());
+        assertEquals(0, summary.payDelta().count());
+        assertFalse(summary.payDelta().abnormal());
+    }
+
+    @Test
+    @DisplayName("没收到钱的单不进收付差额：未收款与声称已付都还没到账")
+    void unpaidOrdersNeverContributeDelta() {
+        Order unpaid = order(1, PayStatus.UNPAID, null, 1200);
+        unpaid.setReceivedAmount(1500);
+        Order claimed = order(2, PayStatus.CLAIMED, "wechat", 1200);
+        claimed.setReceivedAmount(1500);
+
+        FinanceService.FinanceSummary summary = summarize(unpaid, claimed);
+
+        assertEquals(0, summary.payDelta().amount());
     }
 
     @Test

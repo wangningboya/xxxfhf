@@ -41,6 +41,22 @@ public class FinanceSnapshotOrder {
 
     private String payMethod;
 
+    /**
+     * 结账那一刻的优惠金额（分），未用券为 0。
+     *
+     * <p>必须存：否则切到历史版本时，这单显示 15 元，而当时页面明明写 12 元 ——
+     * 版本下拉就成了装饰，这正是明细单独存快照要避免的事。
+     */
+    private Integer discountAmount;
+
+    /**
+     * 结账那一刻的实收金额（分），为空表示当时没填（按 {@code totalAmount} 对待）。
+     *
+     * <p>与 {@code totalAmount} 的关系是「券后应收 vs 真实到账」：
+     * 用户付了原价时，两个数不一样，而快照要能解释这个差。
+     */
+    private Integer receivedAmount;
+
     public Long getId() {
         return id;
     }
@@ -111,5 +127,21 @@ public class FinanceSnapshotOrder {
 
     public void setPayMethod(String payMethod) {
         this.payMethod = payMethod;
+    }
+
+    public Integer getDiscountAmount() {
+        return discountAmount;
+    }
+
+    public void setDiscountAmount(Integer discountAmount) {
+        this.discountAmount = discountAmount;
+    }
+
+    public Integer getReceivedAmount() {
+        return receivedAmount;
+    }
+
+    public void setReceivedAmount(Integer receivedAmount) {
+        this.receivedAmount = receivedAmount;
     }
 }

@@ -99,6 +99,23 @@ page {
   height: 56rpx;
 }
 
+/*
+ * 没有 png 的格位（目前只有「优惠券」）用字当图标。
+ *
+ * 尺寸与 .grid-icon 保持一致，这样同一行里图标与字的视觉重心不上下错位；
+ * 圆底色取主色淡版，与 png 图标的笔画粗细在同一档。
+ */
+.grid-icon-text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16rpx;
+  background: #fff4e5;
+  color: #d97600;
+  font-size: 30rpx;
+  font-weight: 600;
+}
+
 .grid-label {
   margin-top: 14rpx;
   font-size: 26rpx;

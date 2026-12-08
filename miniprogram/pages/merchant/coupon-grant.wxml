@@ -1,0 +1,31 @@
+<view class="page">
+  <view class="card">
+    <view class="field">
+      <input class="field-input" placeholder="搜索昵称或手机号" placeholder-class="ph"
+             value="{{keyword}}" bindinput="onKeyword" bindconfirm="onSearch" />
+      <view class="field-btn" bindtap="onSearch">搜索</view>
+    </view>
+    <view class="grant-tip">只列「已审核通过」的账号；每点一次发一张，同一个人重复点不会重复发。</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="empty"><view class="empty-title">加载中…</view></view>
+  <view wx:elif="{{!users.length}}" class="empty">
+    <view class="empty-title">没有可发放的用户</view>
+    <view class="empty-desc">换个关键词，或先审核通过对方</view>
+  </view>
+
+  <view wx:for="{{users}}" wx:key="userId" class="card user-row">
+    <view class="user-main">
+      <view class="user-name">
+        {{item.nickName || '未填昵称'}}
+        <text class="tag-merchant" wx:if="{{item.userType === 'merchant'}}">商家</text>
+      </view>
+      <view class="muted">{{item.phone || '无手机号'}} · {{item.auditText}}</view>
+    </view>
+    <view
+      class="grant-btn {{item.granted ? 'grant-btn-done' : ''}}"
+      data-id="{{item.userId}}"
+      bindtap="onGrant"
+    >{{item.granted ? '已发放' : '发放'}}</view>
+  </view>
+</view>

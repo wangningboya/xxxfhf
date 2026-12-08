@@ -293,3 +293,17 @@ page {
 .sum-link text:last-child {
   color: #ff9f1c;
 }
+
+/* 优惠行：与合计同为红系但更淡，避免与「合计」抢注意力 */
+.card .sum-row text.sum-discount {
+  color: #d97600;
+  font-weight: 600;
+}
+
+/* 原价说明：小字放在合计下面，解释「为什么合计比菜单价少」 */
+.sum-note {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #9a9a9a;
+  text-align: right;
+}

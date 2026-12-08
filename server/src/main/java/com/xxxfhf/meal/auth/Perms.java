@@ -57,6 +57,21 @@ public final class Perms {
      */
     public static final String TASK_VIEW = "task.view";
 
+    /**
+     * 优惠券：建券、启停、发券、撤回、看核销明细（v3.91）。
+     *
+     * <p>不拆「建券」与「发券」两个权限：这个店只有几个人，能建券的人本来就该能发券；
+     * 拆细了老板每次都要多点两个勾，而实际风险点（发多少张、给谁）不看权限项，看的是人。
+     */
+    public static final String COUPON_MANAGE = "coupon.manage";
+
+    /**
+     * 优惠券只读：看券列表、核销记录与统计，不能建、不能发、不能撤。
+     *
+     * <p>真正需要分离的是「看」与「动」，所以拆的是只读这一级。
+     */
+    public static final String COUPON_VIEW = "coupon.view";
+
     /** 内置「商家」角色的全部权限。 */
     public static final String[] ALL = {
             DISH_MANAGE, COMBO_MANAGE, MENU_MANAGE,
@@ -66,6 +81,7 @@ public final class Perms {
             PREP_VIEW, PREP_EXPORT,
             ORDER_PAYMENT, FINANCE_VIEW,
             CONFIG_MANAGE, ROLE_MANAGE, DICT_MANAGE,
-            AUDIT_VIEW, TASK_VIEW
+            AUDIT_VIEW, TASK_VIEW,
+            COUPON_MANAGE, COUPON_VIEW
     };
 }

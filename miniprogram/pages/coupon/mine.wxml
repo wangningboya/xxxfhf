@@ -1,0 +1,45 @@
+<view class="page">
+  <scroll-view class="tabs" scroll-x enable-flex>
+    <view
+      class="tab {{tab === item.key ? 'tab-active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-key="{{item.key}}"
+      bindtap="onSwitchTab"
+    >
+      {{item.label}}{{item.key === 'UNUSED' && all.UNUSED.length ? ' · ' + all.UNUSED.length : ''}}
+    </view>
+  </scroll-view>
+
+  <view class="empty" wx:if="{{!loading && !list.length}}">
+    <view class="empty-title">{{tab === 'UNUSED' ? '还没有可用的券' : (tab === 'USED' ? '还没有用过的券' : '没有已过期的券')}}</view>
+    <view class="empty-desc" wx:if="{{tab === 'UNUSED'}}">商家发放后会出现在这里</view>
+  </view>
+
+  <view class="coupon {{tab !== 'UNUSED' ? 'coupon-dim' : ''}}" wx:for="{{list}}" wx:key="itemId">
+    <view class="coupon-left">
+      <view class="coupon-off {{item.deductionText === '' ? 'coupon-off-empty' : ''}}">{{item.deductionText || '优惠'}}</view>
+      <view class="coupon-threshold">{{item.thresholdText || '无门槛'}}</view>
+    </view>
+    <view class="coupon-main">
+      <view class="coupon-head">
+        <text class="coupon-name">{{item.name}}</text>
+        <text class="coupon-status">{{item.statusText}}</text>
+      </view>
+      <view class="coupon-scope">{{item.scopeText || '全场通用'}}</view>
+      <view class="coupon-foot">
+        <text class="coupon-expire" wx:if="{{item.effectText}}">{{item.effectText}}</text>
+        <text class="coupon-expire" wx:else>{{item.usedAt ? '使用于 ' + item.usedAt.slice(0, 10) : '有效期至 ' + item.expireText}}</text>
+        <text class="coupon-hint" wx:if="{{item.hintText}}">{{item.hintText}}</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="tip" wx:if="{{loading}}">加载中…</view>
+
+  <view class="coupon-tip" wx:if="{{tab === 'UNUSED' && list.length}}">
+    下单时在确认页选择使用的券。一单只能用一张，优惠不抵配送费。
+  </view>
+
+  <view class="btn-go" wx:if="{{tab === 'UNUSED' && !list.length}}" bindtap="onGoOrder">去点餐</view>
+</view>

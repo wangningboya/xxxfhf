@@ -1,0 +1,99 @@
+@import "./merchant.wxss";
+
+.stats {
+  display: flex;
+}
+
+/* 四个数等宽：让「已发 / 已用 / 待用 / 让利」能被扫读，而不是各自按内容宽度排 */
+.stat {
+  flex: 1;
+  text-align: center;
+}
+
+.stat-value {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.stat-label {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #8a8a8a;
+}
+
+.stats-tip {
+  margin-top: 16rpx;
+  font-size: 22rpx;
+  color: #9a9a9a;
+  line-height: 1.6;
+}
+
+.tabs {
+  white-space: nowrap;
+  padding: 20rpx 0 8rpx;
+}
+
+.tab {
+  display: inline-block;
+  padding: 10rpx 26rpx;
+  margin-right: 14rpx;
+  border-radius: 26rpx;
+  background: #ffffff;
+  color: #6a6a6a;
+  font-size: 26rpx;
+}
+
+.tab-active {
+  background: #ff9f1c;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  color: #1a1a1a;
+  /* 昵称是用户自由文本，必须能断 */
+  word-break: break-all;
+}
+
+.row-status {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 24rpx;
+  color: #8a8a8a;
+}
+
+.row-meta {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #8a8a8a;
+  word-break: break-all;
+}
+
+.row-ops {
+  display: flex;
+  margin-top: 14rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx solid #f4f5f7;
+}
+
+.row-op {
+  font-size: 26rpx;
+  color: #c0392b;
+}
+
+.tip {
+  text-align: center;
+  padding: 28rpx 0;
+  font-size: 24rpx;
+  color: #b0b0b0;
+}

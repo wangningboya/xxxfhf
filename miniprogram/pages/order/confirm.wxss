@@ -265,3 +265,159 @@ page {
   padding: 20rpx 24rpx;
   margin-bottom: 20rpx;
 }
+
+/* ---------------- 优惠券 ---------------- */
+
+.sum-coupon {
+  align-items: center;
+}
+
+.coupon-entry {
+  display: flex;
+  align-items: center;
+}
+
+.coupon-value {
+  color: #e8442e;
+  font-weight: 600;
+}
+
+.coupon-none {
+  color: #9a9a9a;
+}
+
+.coupon-entry .arrow {
+  margin-left: 8rpx;
+  color: #c0c0c0;
+}
+
+/* 弹层：从底部推出，与「我的」页的编辑浮层同一套观感 */
+.mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  z-index: 20;
+}
+
+.panel {
+  width: 100%;
+  max-height: 78vh;
+  background: #ffffff;
+  border-radius: 24rpx 24rpx 0 0;
+  padding: 28rpx 24rpx calc(28rpx + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  text-align: center;
+  padding-bottom: 20rpx;
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 120rpx;
+  max-height: 60vh;
+}
+
+.group-title {
+  font-size: 24rpx;
+  color: #9a9a9a;
+  padding: 16rpx 4rpx 8rpx;
+}
+
+.coupon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 22rpx 20rpx;
+  border-radius: 16rpx;
+  background: #fafafa;
+  margin-bottom: 16rpx;
+}
+
+/* 选中：边框而不是换底色 —— 底色一变，券面文案的可读性会跟着变 */
+.coupon-row-active {
+  background: #fff8ef;
+  border: 2rpx solid #ff9f1c;
+}
+
+.coupon-row-dim {
+  opacity: 0.55;
+}
+
+.coupon-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.coupon-row-name {
+  font-size: 28rpx;
+  color: #1a1a1a;
+  /* 券名是商家自由文本，长英文 / 编号必须能断 */
+  word-break: break-all;
+}
+
+.coupon-row-desc,
+.coupon-row-expire {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #8a8a8a;
+  word-break: break-all;
+}
+
+.coupon-row-reason {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #d97600;
+  /* 混装单的原因里有金额，长文本同样要能断 */
+  word-break: break-all;
+}
+
+.coupon-row-off {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #e8442e;
+}
+
+.panel-empty {
+  text-align: center;
+  padding: 60rpx 0;
+  font-size: 26rpx;
+  color: #9a9a9a;
+}
+
+.panel-actions {
+  display: flex;
+  margin-top: 20rpx;
+}
+
+.panel-btn {
+  flex: 1;
+  height: 84rpx;
+  line-height: 84rpx;
+  text-align: center;
+  border-radius: 42rpx;
+  font-size: 28rpx;
+  background: #ff9f1c;
+  color: #ffffff;
+  margin-left: 16rpx;
+}
+
+.panel-btn:first-child {
+  margin-left: 0;
+}
+
+.panel-ghost {
+  background: #f2f3f5;
+  color: #4a4a4a;
+}

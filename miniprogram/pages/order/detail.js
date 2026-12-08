@@ -70,10 +70,17 @@ Page({
         this.setData({
           order,
           lines,
+          // 券名由服务端反查（订单不存券名快照，券名会改）；
+          // 只有真用了券才有值，null 时前端整块不渲染
+          couponName: order.couponName || '',
           totalText: yuan(order.totalAmount),
           goodsText: yuan(order.goodsAmount),
           specText: yuan(order.specAmount),
           feeText: yuan(order.deliveryFee),
+          // 优惠：未用券时 discountText 为空，那一行整行不渲染（不显示「优惠 ¥0」——
+          // 一行恒为 0 的金额只会让人以为有活动）
+          discountText: order.discountAmount ? yuan(order.discountAmount) : '',
+          originalText: yuan(order.originalAmount),
           // 取送方式的中文名也走字典，商家可以把「自取」改成「到店拿」
           deliveryTypeText: dict.label(
             'delivery_type',

@@ -121,6 +121,10 @@
       <el-table-column label="金额" width="100" align="right">
         <template #default="{ row }">
           <span class="price">¥{{ yuan(row.order.totalAmount) }}</span>
+          <!-- 券后应付：不标出来，商家会拿原价去核账，以为少记了钱 -->
+          <div v-if="row.order.discountAmount > 0" class="muted">
+            券 −¥{{ yuan(row.order.discountAmount) }}
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="订单状态" width="100">
@@ -195,6 +199,32 @@
           <el-descriptions-item label="订单状态">{{ detail.order.statusLabel }}</el-descriptions-item>
           <el-descriptions-item label="收款状态">{{ detail.order.payStatusLabel }}</el-descriptions-item>
           <el-descriptions-item label="收款方式">{{ detail.order.payMethodLabel || '未申报' }}</el-descriptions-item>
+          <!--
+            券（v3.91）：「合计」一栏此后是券后应付，光看它会把「用户明明下了 15 的单」当成录错。
+            有券才多这一行，没券的单不摆一堆 ¥0.00。
+          -->
+          <el-descriptions-item v-if="detail.order.discountAmount > 0" label="优惠券" :span="2">
+            <div class="coupon-line">
+              <b>{{ detail.order.couponName || '优惠券' }}</b>
+              抵扣 ¥{{ yuan(detail.order.discountAmount) }}
+              <span class="muted-coupon">
+                原价 ¥{{ yuan(detail.order.originalAmount) }} → 应付 ¥{{ yuan(detail.order.totalAmount) }}
+              </span>
+            </div>
+          </el-descriptions-item>
+          <!-- 实收与应收不一致才出现：一致时它就是合计，再摆一行是重复 -->
+          <el-descriptions-item
+            v-if="detail.order.receivedAmount != null && detail.order.receivedAmount !== detail.order.totalAmount"
+            label="实收金额"
+            :span="2"
+          >
+            <b>¥{{ yuan(detail.order.receivedAmount) }}</b>
+            <span class="muted-coupon">
+              {{ detail.order.receivedAmount > detail.order.totalAmount ? '多收' : '少收' }}
+              ¥{{ yuan(Math.abs(detail.order.receivedAmount - detail.order.totalAmount)) }}，
+              已记入对账页的「收付差额」
+            </span>
+          </el-descriptions-item>
           <!--
             退款留痕（v3.71）：只说「退了 80 元」等于把后续核对全推给退款台账。
             金额 / 方式 / 原因 / 时间 / 经办人五项齐了，详情页才能独立支撑一次复盘。
@@ -544,7 +574,7 @@
       老单 / 脏值（如早期版本预置的 offline_transfer）也会带着一个值，
       那不是用户选的，问「也是吗」没有意义。
     -->
-    <el-dialog v-model="payDialog" title="确认收款" width="380px">
+    <el-dialog v-model="payDialog" title="确认收款" width="420px">
       <div class="pay-tip">
         <template v-if="userClaimedMethod">
           用户申报的付款方式是「{{ dict.label('pay_method', userClaimedMethod, userClaimedMethod) }}」，实际收到的也是吗？
@@ -556,6 +586,45 @@
           {{ item.label }}
         </el-radio>
       </el-radio-group>
+
+      <!--
+        实收金额（v3.91）：券上线后「应收」是券后应付，用户可能付了原价、也可能自己抹零。
+        不填就默认等于应收 —— 大多数单收的正好是应收，逼商家每单都手填只会让他随便点。
+        填了不一致**只提示不阻断**：钱确实收了，不让记账比记错更糟。
+      -->
+      <el-form label-width="88px" style="margin-top: 12px">
+        <el-form-item label="应收（券后）">
+          <span class="pay-amount">¥{{ yuan(payReceivable) }}</span>
+          <span v-if="payDiscount > 0" class="pay-origin">
+            原价 ¥{{ yuan(payOriginal) }}，券抵 ¥{{ yuan(payDiscount) }}
+          </span>
+        </el-form-item>
+        <el-form-item label="实收金额">
+          <el-input-number
+            v-model="payReceivedYuan"
+            :min="0"
+            :precision="2"
+            :step="1"
+            style="width: 150px"
+          />
+          <el-button
+            v-if="payReceivedYuan !== null && centOf(payReceivedYuan) !== payReceivable"
+            link
+            type="primary"
+            @click="payReceivedYuan = payReceivable / 100"
+          >按应收</el-button>
+          <el-button
+            v-if="payDiscount > 0 && centOf(payReceivedYuan) !== payOriginal"
+            link
+            type="primary"
+            @click="payReceivedYuan = payOriginal / 100"
+          >按原价</el-button>
+        </el-form-item>
+        <el-form-item>
+          <span class="pay-hint">{{ payDeltaHint }}</span>
+        </el-form-item>
+      </el-form>
+
       <template #footer>
         <el-button @click="payDialog = false">取消</el-button>
         <el-button type="primary" :loading="paySubmitting" @click="submitPay">确定</el-button>
@@ -673,6 +742,12 @@ const payMethodValue = ref('');
 const paySubmitting = ref(false);
 /** 用户申报过的方式；空串表示没申报（现金单用户不点按钮就是这种） */
 const userClaimedMethod = ref('');
+/** 实收金额（元）：默认带出应收，商家可改。null 表示还没准备好 */
+const payReceivedYuan = ref(0);
+/** 打开弹窗那一刻的应收 / 原价 / 优惠，避免边填边跟着 detail 刷新跳数字 */
+const payReceivable = ref(0);
+const payOriginal = ref(0);
+const payDiscount = ref(0);
 
 /** 批量拒单：整批共用一条原因 */
 const rejectDialog = ref(false);
@@ -741,6 +816,27 @@ const payStatusOptions = computed(() => dict.options('pay_status', PAY_STATUS_FA
 
 /** 收款方式选项：商家可在「数据字典」里增删改，前端不写死，停用的项不会再出现 */
 const payMethodOptions = computed(() => dict.options('pay_method', PAY_METHOD_FALLBACK));
+
+/**
+ * 实收与应收的差额提示。
+ *
+ * <p>文案的目的不是拦截，是让商家在点「确定」之前知道自己在记一笔什么样的账：
+ * 多收/少收都会进对账页的「收付差额」，不进六桶 —— 不说清楚，第二天看到那个数会以为系统算错。
+ */
+const payDeltaHint = computed(() => {
+  const received = centOf(payReceivedYuan.value);
+  const diff = received - payReceivable.value;
+  if (received === 0) {
+    return '填 0 会把这张单记成「已收 0 元」。钱如果确实没到，请改用「核实未收款」';
+  }
+  if (diff === 0) {
+    return '与应收一致，按标准收款记账';
+  }
+  if (diff > 0) {
+    return '多收 ¥' + yuan(diff) + '（顾客付了原价或没抹零）。记入对账页的「收付差额」，不动六桶';
+  }
+  return '少收 ¥' + yuan(-diff) + '（抹零或让步）。记入对账页的「收付差额」，不算顾客欠款';
+});
 /** 状态流转记录：与详情分开加载，记录挂了不影响详情与操作按钮 */
 const logs = ref([]);
 const logError = ref(false);
@@ -748,6 +844,14 @@ const logError = ref(false);
 function yuan(cents) {
   const value = Number(cents || 0);
   return (value / 100).toFixed(2);
+}
+
+/** 元 → 分。金额一律存分，界面上按元输入，换算只在这一处做 */
+function centOf(yuanValue) {
+  if (yuanValue === null || yuanValue === undefined || yuanValue === '') {
+    return 0;
+  }
+  return Math.round(Number(yuanValue) * 100);
 }
 
 /** 时间点显示到分钟：2026-11-29T18:20:15 → 11-29 18:20，与退款台账同口径 */
@@ -1104,6 +1208,12 @@ function onPayment(row, action) {
     )
       ? userClaimedMethod.value
       : '';
+    // 应收 / 原价 / 优惠在打开那一刻定下来：detail 之后可能被刷新，
+    // 边填边跳数字会让人不知道自己刚填的是对的还是错的
+    payReceivable.value = order.totalAmount || 0;
+    payOriginal.value = order.originalAmount || order.totalAmount || 0;
+    payDiscount.value = order.discountAmount || 0;
+    payReceivedYuan.value = payReceivable.value / 100;
     payDialog.value = true;
     return;
   }
@@ -1307,15 +1417,26 @@ function submitPay() {
     ElMessage.warning('请选择收款方式');
     return;
   }
+  const received = centOf(payReceivedYuan.value);
+  const diff = received - payReceivable.value;
   paySubmitting.value = true;
   http
     .post('/admin/order/payment', {
       orderId: detail.value.order.orderId,
       action: 'confirm',
       payMethod: payMethodValue.value,
+      receivedAmount: received,
     })
     .then(() => {
-      ElMessage.success('已确认收款');
+      // 有差额时隔一句提示，让商家知道自己刚记了一笔非标准收款 ——
+      // 否则第二天在对账页看到「收付差额 ¥3」会以为是系统算错
+      if (diff === 0) {
+        ElMessage.success('已确认收款');
+      } else if (diff > 0) {
+        ElMessage.success('已确认收款，多收 ¥' + yuan(diff) + ' 记入收付差额');
+      } else {
+        ElMessage.warning('已确认收款，少收 ¥' + yuan(-diff) + ' 记入收付差额');
+      }
       payDialog.value = false;
       refreshDetail();
     })
@@ -1425,6 +1546,33 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.6;
   color: #606266;
+}
+
+/* 实收金额（v3.91）：应收是券后应付，原价与优惠并排才解释得清为什么和印象里不一样 */
+.pay-amount {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-origin {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.pay-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
+}
+
+/* 券信息与实收差额：一行主文案 + 一句小字解释，不新开一列把两列表格撑歪 */
+.muted-coupon {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #909399;
+  word-break: break-all;
 }
 
 /* 收款核实：和拒单原因分开，别让人以为它是可选的备注 */

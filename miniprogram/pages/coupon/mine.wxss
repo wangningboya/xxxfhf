@@ -1,0 +1,175 @@
+page {
+  background: #f5f6f8;
+}
+
+.page {
+  padding: 0 24rpx 40rpx;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+
+/* 页签：与订单列表同一样式，切页面时视觉不跳 */
+.tabs {
+  white-space: nowrap;
+  padding: 20rpx 0;
+}
+
+.tab {
+  display: inline-block;
+  padding: 12rpx 26rpx;
+  margin-right: 16rpx;
+  border-radius: 28rpx;
+  background: #ffffff;
+  color: #6a6a6a;
+  font-size: 26rpx;
+}
+
+.tab-active {
+  background: #ff9f1c;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.empty {
+  background: #ffffff;
+  border-radius: 20rpx;
+  padding: 80rpx 32rpx;
+  text-align: center;
+}
+
+.empty-title {
+  font-size: 30rpx;
+  color: #1a1a1a;
+}
+
+.empty-desc {
+  margin-top: 12rpx;
+  font-size: 26rpx;
+  color: #9a9a9a;
+}
+
+/* 券卡片：左侧色块是券面，右侧是适用范围与有效期 */
+.coupon {
+  display: flex;
+  background: #ffffff;
+  border-radius: 20rpx;
+  overflow: hidden;
+  margin-bottom: 20rpx;
+}
+
+/* 已用 / 已过期整体压暗：一眼能看出「这张不能再用了」，不用去读小字 */
+.coupon-dim {
+  opacity: 0.55;
+}
+
+.coupon-left {
+  width: 190rpx;
+  flex-shrink: 0;
+  background: #fff4e5;
+  padding: 26rpx 16rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.coupon-off {
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #d97600;
+  text-align: center;
+  /* 券面文案由商家填，长文案要能断行，不能把卡片撑破 */
+  word-break: break-all;
+}
+
+/* 折扣券的文案（如「9 折」）比「减 3 元」短，不缩字号反而更醒目，这里只做兜底 */
+.coupon-off-empty {
+  font-size: 28rpx;
+}
+
+.coupon-threshold {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #b07a3a;
+  text-align: center;
+  word-break: break-all;
+}
+
+.coupon-main {
+  flex: 1;
+  min-width: 0;
+  padding: 24rpx;
+}
+
+.coupon-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.coupon-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 30rpx;
+  color: #1a1a1a;
+  font-weight: 500;
+  /* 券名商家自由填，长英文 / 编号必须能断 */
+  word-break: break-all;
+}
+
+.coupon-status {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 24rpx;
+  color: #9a9a9a;
+}
+
+.coupon-scope {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #6a6a6a;
+  word-break: break-all;
+}
+
+.coupon-foot {
+  margin-top: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.coupon-expire {
+  font-size: 22rpx;
+  color: #b0b0b0;
+}
+
+.coupon-hint {
+  font-size: 22rpx;
+  color: #d93a3a;
+}
+
+.coupon-tip {
+  margin: 8rpx 4rpx 0;
+  font-size: 22rpx;
+  color: #9a9a9a;
+  line-height: 1.6;
+}
+
+.tip {
+  text-align: center;
+  padding: 32rpx 0;
+  font-size: 24rpx;
+  color: #b0b0b0;
+}
+
+.btn-go {
+  margin: 40rpx auto 0;
+  width: 280rpx;
+  height: 80rpx;
+  line-height: 80rpx;
+  text-align: center;
+  border-radius: 40rpx;
+  background: #ff9f1c;
+  color: #ffffff;
+  font-size: 28rpx;
+}

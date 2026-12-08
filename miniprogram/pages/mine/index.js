@@ -21,6 +21,9 @@ const NICK_REVIEW_WAIT_MS = 3000;
  */
 const CELL_DEFS = {
   orders: { key: 'orders', label: '我的订单', icon: '/assets/icons/orders.png' },
+  // 券没有图标资源，用一个字代替：给这一格加 png 只是为了让四个格子长得一样，
+  // 而字本身就是最准的图标（员工一眼认「券」）。样式见 wxss 的 .grid-icon-text
+  coupon: { key: 'coupon', label: '优惠券', text: '券' },
   address: { key: 'address', label: '收货地址', icon: '/assets/icons/address.png' },
   phone: { key: 'editPhone', label: '手机号', icon: '/assets/icons/phone.png' },
   merchant: { key: 'merchant', label: '商家工作台', icon: '/assets/icons/merchant.png' },
@@ -100,7 +103,7 @@ Page({
    * 不再有「微信授权开关」，人人都能自己手填。
    */
   buildCells(me) {
-    const cells = [CELL_DEFS.orders, CELL_DEFS.address, CELL_DEFS.phone];
+    const cells = [CELL_DEFS.orders, CELL_DEFS.coupon, CELL_DEFS.address, CELL_DEFS.phone];
     if (me && me.userType === 'merchant') {
       cells.push(CELL_DEFS.merchant);
     }
@@ -308,6 +311,10 @@ Page({
     }
     if (action === 'address') {
       wx.navigateTo({ url: '/pages/address/list' });
+      return;
+    }
+    if (action === 'coupon') {
+      wx.navigateTo({ url: '/pages/coupon/mine' });
       return;
     }
     if (action === 'editPhone') {

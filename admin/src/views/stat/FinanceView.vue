@@ -129,6 +129,61 @@
       </div>
     </div>
 
+    <!--
+      收付差额（v3.91）：券上线后应收是「券后应付」，用户转账时可能付了原价、
+      也可能自己抹零。这笔差**不进六桶** —— 多收了钱不是错账，混进「已收」会让
+      每天的勾稽都报不平。单列一格，账平、钱也看得见。
+    -->
+    <div v-if="payDelta.count > 0" class="pay-delta" :class="payDelta.abnormal ? 'pay-delta-warn' : 'pay-delta-ok'">
+      <span class="pd-label">收付差额</span>
+      <b class="pd-amount">{{ payDeltaText }}</b>
+      <span class="pd-sub">
+        {{ payDelta.count }} 单填了实收金额
+        <template v-if="payDelta.abnormal">
+          ｜{{ payDelta.amount > 0 ? '多收' : '少收' }}：应收合计
+          ¥{{ yuan(payDeltaReceivable) }}、实收合计 ¥{{ yuan(payDeltaReceived) }}
+        </template>
+        <template v-else>｜每单实收都等于券后应付，钱和账对得上</template>
+      </span>
+      <el-button v-if="payDelta.abnormal" type="danger" link @click="showDeltaRows = !showDeltaRows">
+        {{ showDeltaRows ? '收起' : '看是哪几单' }}
+      </el-button>
+    </div>
+
+    <el-table
+      v-if="payDelta.abnormal && showDeltaRows"
+      :data="payDelta.rows"
+      border
+      size="small"
+      style="width: 100%; margin-bottom: 12px"
+    >
+      <el-table-column prop="orderNo" label="订单号" width="160" />
+      <el-table-column label="应收（券后）" width="130" align="right">
+        <template #default="{ row }">¥{{ yuan(row.receivable) }}</template>
+      </el-table-column>
+      <el-table-column label="实收" width="130" align="right">
+        <template #default="{ row }">¥{{ yuan(row.received) }}</template>
+      </el-table-column>
+      <el-table-column label="差额" width="120" align="right">
+        <template #default="{ row }">
+          <span :class="row.delta > 0 ? 'money-neg' : row.delta < 0 ? 'money-hold' : 'muted'">
+            {{ row.delta > 0 ? '+' : '' }}¥{{ yuan(row.delta) }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="说明" min-width="220">
+        <template #default="{ row }">
+          <span v-if="row.delta > 0" class="muted">
+            多收：顾客付了原价、或没抹零。差额留在店里，退不退由商家决定
+          </span>
+          <span v-else-if="row.delta < 0" class="muted">
+            少收：抹零或商家让步。钱确实少了，但不算欠款
+          </span>
+          <span v-else class="muted">—</span>
+        </template>
+      </el-table-column>
+    </el-table>
+
     <!-- 勾稽校验（v3.50）：六个桶各自看都对、合起来不平，是最难查的一类账 -->
     <div class="check" :class="checkDiff === 0 ? 'check-ok' : 'check-bad'">
       <span class="check-eq">
@@ -183,8 +238,19 @@
           <el-table-column prop="statusLabel" label="订单状态" width="100" />
           <el-table-column prop="payStatusLabel" label="收款状态" width="110" />
           <el-table-column prop="items" label="内容" min-width="200" />
-          <el-table-column label="金额" width="100" align="right">
+          <el-table-column label="金额（券后）" width="120" align="right">
             <template #default="{ row }"><span class="price">¥{{ yuan(row.totalAmount) }}</span></template>
+          </el-table-column>
+          <el-table-column label="优惠 / 实收" width="130" align="right">
+            <template #default="{ row }">
+              <div v-if="row.discountAmount > 0" class="money-hold">−¥{{ yuan(row.discountAmount) }}</div>
+              <!-- -1 是服务端的「还没填」；显示成「实收 ¥0.00」会让商家以为收了个鸭蛋 -->
+              <div v-if="row.receivedAmount >= 0" class="money-sub">
+                实收 ¥{{ yuan(row.receivedAmount) }}
+              </div>
+              <div v-else-if="row.discountAmount > 0" class="money-sub">实收未填</div>
+              <div v-else class="muted">—</div>
+            </template>
           </el-table-column>
           <el-table-column label="实际退款" width="110" align="right">
             <template #default="{ row }">
@@ -213,6 +279,23 @@
           <el-table-column prop="payStatusLabel" label="收款状态" width="120" />
           <el-table-column label="金额" width="110" align="right">
             <template #default="{ row }">¥{{ yuan(row.totalAmount) }}</template>
+          </el-table-column>
+          <!--
+            券上线后「金额」是券后应付，光看这一个数和当时的收款对不上。
+            把优惠额与实收并排放，才解释得清「这单为什么 15 变 12」。
+            实收为 -1 表示结账那一刻商家还没填 —— 与「填了 0」是两件事，得分开显示。
+          -->
+          <el-table-column label="优惠" width="100" align="right">
+            <template #default="{ row }">
+              <span v-if="row.discountAmount > 0" class="money-hold">¥{{ yuan(row.discountAmount) }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="实收" width="110" align="right">
+            <template #default="{ row }">
+              <span v-if="row.receivedAmount >= 0">¥{{ yuan(row.receivedAmount) }}</span>
+              <span v-else class="muted">未填</span>
+            </template>
           </el-table-column>
           <el-table-column label="当时退款额" width="120" align="right">
             <template #default="{ row }">
@@ -316,10 +399,14 @@
         <div class="check method-check" :class="methodSumOk ? 'check-ok' : 'check-bad'">
           <template v-if="methodSumOk">
             渠道合计 ¥{{ yuan(methodSum) }}
-            <span class="check-eq">= 净已收 ¥{{ yuan(netReceived) }}，各口袋加起来与总账一致</span>
+            <span class="check-eq">
+              = 净已收 ¥{{ yuan(netReceived) }}<template v-if="payDelta.amount !== 0"> + 收付差额 ¥{{ yuan(payDelta.amount) }}</template>，
+              各口袋加起来与总账一致
+            </span>
           </template>
           <template v-else>
-            渠道合计 ¥{{ yuan(methodSum) }} ≠ 净已收 ¥{{ yuan(netReceived) }}，差 ¥{{ yuan(methodSum - netReceived) }}
+            渠道合计 ¥{{ yuan(methodSum) }} ≠ 净已收 ¥{{ yuan(netReceived) }}<template v-if="payDelta.amount !== 0"> + 收付差额 ¥{{ yuan(payDelta.amount) }}</template>，
+            差 ¥{{ yuan(methodSum - methodExpected) }}
             <span class="check-eq">
               多半是已取消 / 已拒单的单收款状态还停在「已收款」：钱收了没退，六桶不认它，渠道表却收着。
               去订单列表按状态筛一下。
@@ -338,6 +425,7 @@
           「收到」是钱进这个口袋，「退出」是从这个口袋退出的钱，按<b>退款方式</b>归集、不看原来怎么收：
           现金收的退到微信，减少的是微信。净额为<b>负</b>说明这个渠道退的比收的多，通常是退款方式记错了。
           「其中待退」是还在口袋里、但已经答应要还的钱，已经算在净额里 —— 它不是能自由支配的钱。
+          「收到」用的是<b>实收金额</b>（顾客实际转了多少），所以合计要加上面的收付差额才等于净已收。
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -374,6 +462,8 @@ const refreshing = ref(false);
 const updatedAt = ref('');
 const activeBucket = ref('receivable');
 const showCheckRows = ref(false);
+/** 收付差额明细的展开态：与勾稽差额分开，两者的「哪几单」不是同一批单 */
+const showDeltaRows = ref(false);
 const tab = ref('live');
 
 const closed = computed(() => !!daily.value.closed);
@@ -386,6 +476,38 @@ const change = computed(() => daily.value.change || { amount: 0, normalOnly: fal
 const latestVersion = computed(() => (versions.value.length ? versions.value[0].version : 0));
 const isLatest = computed(() => !closed.value || version.value === latestVersion.value);
 const checkDiff = computed(() => current.value.check?.difference || 0);
+
+/* ==================== 收付差额（v3.91） ==================== */
+
+/**
+ * 券上线后的「实收 − 券后应付」。
+ *
+ * <p>为什么不并进六桶：一笔应收 12、实收 15 的单，若「已收」记 15，勾稽 12 − 15 = −3，
+ * 每天都报差额 —— 可这不是错账，是多收了钱。多收放单独一格，账平、钱也看得见。
+ */
+const payDelta = computed(() => {
+  const raw = current.value.payDelta || {};
+  return {
+    amount: raw.amount || 0,
+    count: raw.count || 0,
+    rows: raw.rows || [],
+    abnormal: (raw.amount || 0) !== 0,
+  };
+});
+
+const payDeltaText = computed(() => {
+  const amount = payDelta.value.amount;
+  if (amount === 0) {
+    return '¥0.00';
+  }
+  return (amount > 0 ? '+' : '−') + '¥' + yuan(Math.abs(amount));
+});
+
+/** 有差额的这些单，应收与实收各是多少：只摆个差值，人看不出是「多给了」还是「该收少了」 */
+const payDeltaReceivable = computed(() =>
+  payDelta.value.rows.reduce((sum, row) => sum + row.receivable, 0));
+const payDeltaReceived = computed(() =>
+  payDelta.value.rows.reduce((sum, row) => sum + row.received, 0));
 
 /* ==================== 渠道汇总（P0-2） ==================== */
 
@@ -435,10 +557,16 @@ const methodRows = computed(() => {
   return [...rows, { method: '', label: '合计', ...total, snapshotNet: null, isTotal: true }];
 });
 
-/** 渠道净额合计（不含合计行）：必须等于 netReceived，否则这张表自己就是错的 */
+/**
+ * 渠道净额合计（不含合计行）。
+ *
+ * <p>它必须等于「净已收 <b>+ 收付差额</b>」—— 渠道表记的是钱实际进哪个口袋（实收），
+ * 六桶记的是券后该收多少。少了这一项，券一上线这张表就天天报不平。
+ */
 const methodSum = computed(() => byMethod.value.reduce((sum, row) => sum + row.netAmount, 0));
 const netReceived = computed(() => current.value.check?.netReceived || 0);
-const methodSumOk = computed(() => methodSum.value === netReceived.value);
+const methodExpected = computed(() => netReceived.value + payDelta.value.amount);
+const methodSumOk = computed(() => methodSum.value === methodExpected.value);
 
 /** 「未记录」行：只有真有钱落进去才算数，空行不提示 */
 const unrecordedRow = computed(() => {
@@ -1000,6 +1128,44 @@ onMounted(() => {
 .arrow {
   margin: 0 6px;
   color: #909399;
+}
+
+/* ===== 收付差额（v3.91） ===== */
+
+.pay-delta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+/* 有差额才用琥珀色：多收/少收都不是错账，不该用报错的红色吓人 */
+.pay-delta-warn {
+  background: #fdf6ec;
+  border: 1px solid #faecd8;
+  color: #b88230;
+}
+
+.pay-delta-ok {
+  background: #f7f8fa;
+  border: 1px solid #eef0f3;
+  color: #6b7280;
+}
+
+.pd-label {
+  font-weight: 600;
+}
+
+.pd-amount {
+  font-size: 15px;
+}
+
+.pd-sub {
+  opacity: 0.9;
 }
 
 .reason-missing {

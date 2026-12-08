@@ -102,7 +102,13 @@
     <view class="sum-row"><text>商品金额</text><text>¥{{goodsText}}</text></view>
     <view class="sum-row" wx:if="{{order.specAmount}}"><text>规格差价</text><text>¥{{specText}}</text></view>
     <view class="sum-row" wx:if="{{order.deliveryFee}}"><text>配送费</text><text>¥{{feeText}}</text></view>
+    <!-- 优惠行只在真用券时渲染：一行恒为 ¥0 的「优惠」只会让人以为有活动 -->
+    <view class="sum-row" wx:if="{{discountText}}">
+      <text>优惠{{couponName ? '（' + couponName + '）' : ''}}</text>
+      <text class="sum-discount">−¥{{discountText}}</text>
+    </view>
     <view class="sum-row sum-total"><text>合计</text><text class="sum-amount">¥{{totalText}}</text></view>
+    <view class="sum-note" wx:if="{{discountText}}">原价 ¥{{originalText}}，优惠 ¥{{discountText}}</view>
   </view>
 
   <view class="card">

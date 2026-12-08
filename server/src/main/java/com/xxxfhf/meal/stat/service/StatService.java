@@ -104,6 +104,7 @@ public class StatService {
         int revenue = 0;
         int orderCount = 0;
         int paidOrderCount = 0;
+        int discountAmount = 0;
         Map<LocalDate, Integer> liveRevenue = new HashMap<>();
         for (Order order : orders) {
             if (MoneyCalc.counted(order)) {
@@ -111,6 +112,10 @@ public class StatService {
             }
             if (MoneyCalc.netReceived(order) > 0) {
                 paidOrderCount++;
+            }
+            // 让利只算有效单：取消 / 拒单的券已经退回或作废，那笔优惠没有真的发生
+            if (MoneyCalc.isValid(order) && order.getDiscountAmount() != null) {
+                discountAmount += order.getDiscountAmount();
             }
             if (order.getServeDate() != null) {
                 liveRevenue.merge(order.getServeDate(), MoneyCalc.netReceived(order), Integer::sum);
@@ -154,7 +159,7 @@ public class StatService {
 
         return new StatOverview(range.from(), range.to(), revenue, orderCount, paidOrderCount,
                 avgOrderAmount, grossProfit, grossMargin, costedRevenue,
-                costedOrderCount, missingCostOrderCount, snapshots.size());
+                costedOrderCount, missingCostOrderCount, snapshots.size(), discountAmount);
     }
 
     /* ==================== 二、趋势 ==================== */
@@ -496,7 +501,20 @@ public class StatService {
     public record StatOverview(LocalDate from, LocalDate to, int revenue, int orderCount,
                                int paidOrderCount, Integer avgOrderAmount,
                                Integer grossProfit, Integer grossMargin, int costedRevenue,
-                               int costedOrderCount, int missingCostOrderCount, int closedDays) {
+                               int costedOrderCount, int missingCostOrderCount, int closedDays,
+                               /**
+                                * 优惠让利（分）：区间内**有效单**的券优惠合计。
+                                *
+                                * <p>为什么要单列：营业额按券后实收算，比菜单价算出来的少一截。
+                                * 有这一列，商家能把「本来能收多少 → 让了多少 → 实际收多少」串起来看；
+                                * 没有它，第一反应永远是「系统算错了」。
+                                *
+                                * <p>取**实时**而不是快照：券额是下单那一刻就定死的快照，
+                                * 改券模板不回写，所以实时与结账那一刻必然一致。
+                                *
+                                * <p>只算有效单：取消 / 拒单的券按 4.4 退回或作废，让利没有真的发生。
+                                */
+                               int discountAmount) {
     }
 
     /**

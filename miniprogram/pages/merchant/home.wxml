@@ -131,6 +131,10 @@
       <view class="grid-title">每日菜单</view>
       <view class="grid-desc">选盒饭、设份数、发布</view>
     </view>
+    <view wx:if="{{can.coupon}}" class="grid-item" data-url="/pages/merchant/coupons" bindtap="onGo">
+      <view class="grid-title">优惠券</view>
+      <view class="grid-desc">建券、发券、核销明细</view>
+    </view>
     <view wx:if="{{can.config}}" class="grid-item" data-url="/pages/merchant/config" bindtap="onGo">
       <view class="grid-title">配置</view>
       <view class="grid-desc">截单时间、配送费等</view>

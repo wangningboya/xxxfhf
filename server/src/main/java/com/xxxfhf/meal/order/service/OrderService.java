@@ -13,11 +13,18 @@ import com.xxxfhf.meal.common.ContentSecurityService;
 import com.xxxfhf.meal.common.MaskUtil;
 import com.xxxfhf.meal.config.ConfigKey;
 import com.xxxfhf.meal.config.ConfigService;
+import com.xxxfhf.meal.coupon.domain.Coupon;
+import com.xxxfhf.meal.coupon.domain.UserCoupon;
+import com.xxxfhf.meal.coupon.service.CouponCalc;
+import com.xxxfhf.meal.coupon.service.CouponService;
+import com.xxxfhf.meal.coupon.service.CouponSettleService;
 import com.xxxfhf.meal.dict.domain.DictCodes;
 import com.xxxfhf.meal.dict.service.DictService;
 import com.xxxfhf.meal.finance.service.FinanceSnapshotService;
+import com.xxxfhf.meal.goods.domain.Combo;
 import com.xxxfhf.meal.goods.domain.ComboDish;
 import com.xxxfhf.meal.goods.domain.SpecOption;
+import com.xxxfhf.meal.goods.mapper.ComboMapper;
 import com.xxxfhf.meal.menu.ServeDateClock;
 import com.xxxfhf.meal.menu.domain.ComboSnapshot;
 import com.xxxfhf.meal.menu.domain.DailyMenu;
@@ -103,13 +110,28 @@ public class OrderService {
      */
     private final AuditService auditService;
 
+    /**
+     * 优惠券。下单要用它**验券**（可用性 + 金额试算），
+     * 而 {@link CouponSettleService} 负责锁券与终态结算 —— 两者分开是因为
+     * 模板能独立建、独立发，不该因为订单模块改动而受影响。
+     */
+    private final CouponService couponService;
+    private final CouponSettleService couponSettleService;
+    /**
+     * 盒饭库。只用来取**商品分类**（{@code category_code}）落进 {@code items[].category} 快照：
+     * 分类券按它判定范围，商家改了分类也不能让历史订单的券归属漂移。
+     */
+    private final ComboMapper comboMapper;
+
     public OrderService(OrderMapper orderMapper, DailyMenuMapper menuMapper,
                         AddressService addressService, UserMapper userMapper, ServeDateClock clock,
                         ConfigService configService, OrderNumberService numberService,
                         AccessGuard accessGuard, NotifyService notifyService,
                         DictService dictService, OrderStatusLogService statusLogService,
                         ContentSecurityService contentSecurity, QrCodeService qrCodeService,
-                        FinanceSnapshotService snapshotService, AuditService auditService) {
+                        FinanceSnapshotService snapshotService, AuditService auditService,
+                        CouponService couponService, CouponSettleService couponSettleService,
+                        ComboMapper comboMapper) {
         this.orderMapper = orderMapper;
         this.menuMapper = menuMapper;
         this.addressService = addressService;
@@ -125,6 +147,9 @@ public class OrderService {
         this.qrCodeService = qrCodeService;
         this.snapshotService = snapshotService;
         this.auditService = auditService;
+        this.couponService = couponService;
+        this.couponSettleService = couponSettleService;
+        this.comboMapper = comboMapper;
     }
 
     /* ==================== 下单 ==================== */
@@ -266,6 +291,32 @@ public class OrderService {
         int deliveryFee = "delivery".equals(deliveryType)
                 ? Math.max(0, configService.getInt(ConfigKey.DELIVERY_FEE, 0)) : 0;
 
+        // 券校验放在份数**之后**（口径见优惠券需求 5.4）：份数不够是「这单根本下不了」，
+        // 券不适用是「这单可以下但券用不了」。先报前者，用户改份数后重试；若先报券，
+        // 用户改完券又被告知没份了，白折腾一轮。
+        LocalDateTime now = LocalDateTime.now();
+        UserCoupon usedCoupon = null;
+        int discountAmount = 0;
+        if (cmd.couponItemId() != null) {
+            UserCoupon item = couponService.requireUsableItem(userId, cmd.couponItemId(), now);
+            Coupon coupon = couponService.require(item.getCouponId());
+            // 与确认页试算调**同一个方法**：两边各算一次，就是「页面减 3 元、提交后减 2 元」
+            // 这类投诉的唯一来源，而两边各自看都「算对了」
+            CouponCalc.Result calc = CouponCalc.evaluate(items, coupon,
+                    item.getStartAt(), item.getExpireAt(), now);
+            if (!calc.usable()) {
+                throw BizException.param("这张券不能用于本单：" + calc.reasonText()
+                        + (calc.applyAmount() > 0 ? "（本单可用金额 ¥" + yuan(calc.applyAmount()) + "）" : ""));
+            }
+            // 兜底再校验一次：券额 ≥ 可用金额时静默封顶为「可用金额 − 1 分」，不报错。
+            // 0 元单会击穿六桶，这条在 CouponCalc 里已实现，这里只断言它没被绕过
+            if (calc.discountAmount() <= 0 || calc.discountAmount() >= calc.applyAmount()) {
+                throw BizException.param("这张券算不出有效优惠，请刷新后重新选择");
+            }
+            usedCoupon = item;
+            discountAmount = calc.discountAmount();
+        }
+
         // 占份：条件更新，任何一项占到 0 行就整单失败并回滚
         occupyStock(serveDate, items);
 
@@ -281,7 +332,10 @@ public class OrderService {
         order.setGoodsAmount(goodsAmount);
         order.setSpecAmount(specAmount);
         order.setDeliveryFee(deliveryFee);
-        order.setTotalAmount(goodsAmount + specAmount + deliveryFee);
+        order.setDiscountAmount(discountAmount);
+        // 券后应付：全系统（六桶、勾稽、退款上限、日结快照、经营分析、渠道汇总）都读这一列，
+        // 让它继续表示「原价」就要在每一处再减一次优惠 —— 六处各减一次，迟早漏一处
+        order.setTotalAmount(goodsAmount + specAmount + deliveryFee - discountAmount);
         order.setStatus(OrderStatus.PENDING_ACCEPT);
         order.setCancelRequested(false);
         order.setPayStatus(PayStatus.UNPAID);
@@ -291,10 +345,14 @@ public class OrderService {
         String remark = trimToNull(cmd.remark());
         requireContentOk(userId, remark, "备注包含违规内容，请修改后再提交");
         order.setRemark(truncate(remark, 255));
-        LocalDateTime now = LocalDateTime.now();
         order.setCreatedAt(now);
 
         insertWithRetry(order, serveDate);
+        // 锁券与占份、落单在同一个事务里：事务回滚时券一起回滚，不会出现「券锁了、单没了」。
+        // 顺序放在落单之后，是因为锁券要写 lock_order_id —— 订单主键这时才有值
+        if (usedCoupon != null) {
+            couponSettleService.lockForOrder(userId, usedCoupon.getId(), order.getId());
+        }
         // 时间轴第一条。代客下单（商家替用户下）时操作人自动记成商家、来源记 admin ——
         // 留痕要记「谁点的」，不是「订单归谁」。
         // 强制下单（地址不可用仍然放行）额外记一条备注，事后能看出这单没走常规校验
@@ -338,6 +396,22 @@ public class OrderService {
     }
 
     /**
+     * 确认页试算用：按与下单**同一套**规则组装明细快照，但不占份、不校验份数上限。
+     *
+     * <p>为什么复用 {@link #buildItems} 而不是另写一份：试算与实际下单的明细快照
+     * 必须逐字段相同（价格、规格差价、分类），否则「页面算出的优惠」与「落库的优惠」
+     * 会在用户看不见的地方差一点。唯一的差别是 {@code proxy=true} 跳过三种份数上限 ——
+     * 用户在确认页调份数时，不该因为「超了上限」就连券的可用性都看不到。
+     */
+    public List<OrderItem> previewItems(String serveDateRaw, List<ItemInput> inputs) {
+        LocalDate serveDate = DateParam.parse(serveDateRaw, "供餐日期");
+        if (serveDate == null) {
+            serveDate = clock.tomorrow();
+        }
+        return buildItems(serveDate, inputs, true);
+    }
+
+    /**
      * 明细校验与快照组装。只认**已发布**菜单里的盒饭。
      *
      * @param proxy 代客下单时为 true，跳过三种份数上限（见 {@link #createForUser}）。
@@ -365,6 +439,15 @@ public class OrderService {
         }
         if (kinds.size() > maxKinds) {
             throw BizException.param("一单最多 " + maxKinds + " 种盒饭");
+        }
+        // 商品分类快照的来源：盒饭库的当前分类。分类允许商家随时改（需求 4.22），
+        // 所以必须在下单这一刻取一次存进明细 —— 否则商家把盒饭从「盒饭」改成「自制菜」，
+        // 历史订单「这单抵的是哪种券」会跟着漂移
+        Map<Long, String> categoryOf = new HashMap<>();
+        if (!kinds.isEmpty()) {
+            for (Combo combo : comboMapper.selectBatchIds(kinds)) {
+                categoryOf.put(combo.getId(), combo.getCategoryCode());
+            }
         }
 
         Map<Long, DailyMenu> byCombo = new HashMap<>();
@@ -407,7 +490,8 @@ public class OrderService {
             }
             List<OrderItem.Spec> specs = resolveSpecs(snapshot, input.optionIds());
             result.add(new OrderItem(comboId, snapshot.name(), menu.getPriceSnapshot(), qty,
-                    snapshot.dishes() == null ? List.of() : snapshot.dishes(), specs));
+                    snapshot.dishes() == null ? List.of() : snapshot.dishes(), specs,
+                    categoryOf.get(comboId)));
         }
         // 单个盒饭合计：同一盒饭跨规格相加后不能超过 N 份
         for (Map.Entry<Long, Integer> entry : qtyByCombo.entrySet()) {
@@ -731,6 +815,9 @@ public class OrderService {
             log.info("用户取消订单 orderNo={}（原状态 {}，截单{}）", order.getOrderNo(),
                     order.getStatus(), cutoff ? "后" : "前");
             Order cancelled = require(orderId);
+            // 券结算挂在状态已落库之后：退回相对期券（顺延被锁时长）或把固定期券置过期。
+            // 漏了这一处的表现是「这单取消了但券还是使用中」，用户下次用不了只能来问
+            couponSettleService.settleOnTerminal(cancelled);
             // 通知商家，免得白做一份
             notifyService.cancelled(cancelled);
             return toView(cancelled);
@@ -806,8 +893,11 @@ public class OrderService {
         releaseStock(order);
         moveToRefundingIfPaid(orderId);
         log.info("过期未接单关闭 orderNo={} serveDate={}", order.getOrderNo(), order.getServeDate());
+        Order expiredOrder = require(orderId);
+        // 系统关单同样是「这单没了」，券必须退回 —— 与用户取消走同一个结算入口
+        couponSettleService.settleOnTerminal(expiredOrder);
         // 事务提交后才真正写入，写失败也不影响关单本身
-        notifyService.orderExpired(require(orderId));
+        notifyService.orderExpired(expiredOrder);
         return true;
     }
 
@@ -1089,6 +1179,16 @@ public class OrderService {
         return trimmed.length() <= max ? trimmed : trimmed.substring(0, max);
     }
 
+    /** 分 → 元，只用于拼提示文案（如「本单可用金额 ¥12」）。整数元不带小数 */
+    private static String yuan(int cent) {
+        int abs = Math.abs(cent);
+        int yuanPart = abs / 100;
+        int fenPart = abs % 100;
+        String sign = cent < 0 ? "-" : "";
+        return fenPart == 0 ? sign + yuanPart
+                : sign + yuanPart + "." + (fenPart < 10 ? "0" + fenPart : String.valueOf(fenPart));
+    }
+
     OrderView toView(Order order) {
         String status = order.getStatus();
         String payStatus = order.getPayStatus();
@@ -1131,7 +1231,12 @@ public class OrderService {
                 order.getRefundMethod(), refundMethodLabelOf(order.getRefundMethod()),
                 order.getRefundReason(), refundReasonLabelOf(order.getRefundReason()),
                 order.getRefundedAt(), order.getRefundOperator(),
-                refundOperatorNameOf(order.getRefundOperator()));
+                refundOperatorNameOf(order.getRefundOperator()),
+                order.getDiscountAmount(), order.originalAmount(),
+                // 券名只在真用了券时才查（discountAmount > 0）：绝大多数订单不用券，
+                // 列表页 20 行本该一次查询都不多花
+                order.discountOrZero() > 0 ? couponService.nameOfOrder(order.getId()) : null,
+                order.getReceivedAmount());
     }
 
     /** 退款方式中文名；未退款（null）返回 null，让前端根本不渲染这一项而不是显示空值 */
@@ -1168,10 +1273,12 @@ public class OrderService {
      * @param addressId    配送单必填；自取单忽略
      * @param pickupSlot   自取单必填，必须是配置里的时段之一
      * @param requestId    幂等号，前端每次进入确认页生成一个
+     * @param couponItemId 使用的券（{@code user_coupon.id}），不用券为 null。
+     *                     服务端按 {@code user_id} 校验归属，不信任前端传的值
      */
     public record CreateCommand(String serveDate, String deliveryType, Long addressId,
                                 String pickupSlot, String remark,
-                                List<ItemInput> items, String requestId) {
+                                List<ItemInput> items, String requestId, Long couponItemId) {
     }
 
     /**
@@ -1215,7 +1322,20 @@ public class OrderService {
                             String refundMethod, String refundMethodLabel,
                             String refundReason, String refundReasonLabel,
                             LocalDateTime refundedAt, Long refundOperator,
-                            String refundOperatorName) {
+                            String refundOperatorName,
+                            /**
+                             * 优惠券（v3.91）。
+                             *
+                             * @param discountAmount 优惠金额（分），未用券为 0
+                             * @param originalAmount 原价（分）= 商品 + 规格 + 配送，仅供展示「优惠前多少」，
+                             *                       不参与任何账务计算
+                             * @param couponName     本单用的券名；未用券或券模板已删时为 null。
+                             *                       前端据此显示「已使用：满 20 减 3」，未用券时整行不渲染
+                             * @param receivedAmount 实收金额（分）；未确认收款时为 null，
+                             *                       前端显示「应收」用 totalAmount
+                             */
+                            Integer discountAmount, Integer originalAmount, String couponName,
+                            Integer receivedAmount) {
     }
 
     /** 供备菜统计等场景复用的明细行（避免各处再解一次 JSON）。 */

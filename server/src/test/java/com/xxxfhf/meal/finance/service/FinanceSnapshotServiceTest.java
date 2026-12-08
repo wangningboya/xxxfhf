@@ -82,7 +82,7 @@ class FinanceSnapshotServiceTest {
                 bucket(124000, 20), bucket(100000, 16), bucket(18000, 3), bucket(6000, 1),
                 bucket(0, 0), bucket(0, 0), 20,
                 new FinanceService.FinanceCheck(124000, netReceived, 0, List.of()),
-                List.of());
+                List.of(), noDelta());
     }
 
     private static FinanceService.FinanceSummary emptyDay() {
@@ -90,7 +90,7 @@ class FinanceSnapshotServiceTest {
                 bucket(0, 0), bucket(0, 0), bucket(0, 0), bucket(0, 0),
                 bucket(0, 0), bucket(0, 0), 0,
                 new FinanceService.FinanceCheck(0, 0, 0, List.of()),
-                List.of());
+                List.of(), noDelta());
     }
 
     private static FinanceDailySnapshot snapshotOf(int version, int netReceived) {
@@ -505,7 +505,7 @@ class FinanceSnapshotServiceTest {
                 bucket(118000, 19), bucket(100000, 16), bucket(12000, 2), bucket(6000, 1),
                 bucket(0, 0), bucket(0, 0), 19,
                 new FinanceService.FinanceCheck(118000, 100000, 0, List.of()),
-                List.of());
+                List.of(), noDelta());
         stubClosedDay(100000, now, List.of(), List.of());
 
         FinanceSnapshotService.DailyDetail view = service.detail(DAY, null);
@@ -744,5 +744,10 @@ class FinanceSnapshotServiceTest {
                 LocalDate.of(2026, 11, 28), LocalDate.of(2026, 11, 28))).isZero();
         assertThat(FinanceSnapshotService.daysSince(
                 LocalDate.of(2026, 11, 28), LocalDate.of(2026, 12, 5))).isEqualTo(7);
+    }
+
+    /** 收付差额为空：这些用例都不关心实收与应收的差 */
+    private static FinanceService.PayDelta noDelta() {
+        return new FinanceService.PayDelta(0, 0, List.of());
     }
 }

@@ -163,6 +163,8 @@ public class FinanceSnapshotService {
             row.setRefundAmount(PayStatus.REFUNDED.equals(order.getPayStatus())
                     ? actualRefund(order) : 0);
             row.setPayMethod(order.getPayMethod());
+            row.setDiscountAmount(order.getDiscountAmount() == null ? 0 : order.getDiscountAmount());
+            row.setReceivedAmount(order.getReceivedAmount());
             snapshotOrderMapper.insert(row);
         }
     }
@@ -386,7 +388,9 @@ public class FinanceSnapshotService {
         List<SnapshotRow> result = new ArrayList<>();
         for (FinanceSnapshotOrder row : rows) {
             result.add(new SnapshotRow(row.getOrderNo(), row.getTotalAmount(), row.getStatus(),
-                    row.getPayStatus(), row.getRefundAmount(), row.getPayMethod()));
+                    row.getPayStatus(), row.getRefundAmount(), row.getPayMethod(),
+                    row.getDiscountAmount() == null ? 0 : row.getDiscountAmount(),
+                    row.getReceivedAmount() == null ? -1 : row.getReceivedAmount()));
         }
         return result;
     }
@@ -429,6 +433,8 @@ public class FinanceSnapshotService {
             case FinanceSnapshotAdjust.FIELD_REFUND_AMOUNT -> "退款金额";
             case FinanceSnapshotAdjust.FIELD_PAY_METHOD -> "收款方式";
             case FinanceSnapshotAdjust.FIELD_STATUS -> "订单状态";
+            case FinanceSnapshotAdjust.FIELD_DISCOUNT_AMOUNT -> "优惠金额";
+            case FinanceSnapshotAdjust.FIELD_RECEIVED_AMOUNT -> "实收金额";
             default -> field == null ? "" : field;
         };
     }
@@ -541,7 +547,11 @@ public class FinanceSnapshotService {
     }
 
     public record SnapshotRow(String orderNo, int totalAmount, String status, String payStatus,
-                              int refundAmount, String payMethod) {
+                              int refundAmount, String payMethod,
+                              /** 结账那一刻的优惠额（分）：解释「这单为什么 15 变 12」 */
+                              int discountAmount,
+                              /** 结账那一刻的实收（分），-1 表示当时没填 */
+                              int receivedAmount) {
 
         public String statusLabel() {
             return OrderStatus.label(status);

@@ -1,0 +1,184 @@
+@import "./merchant.wxss";
+
+.coupon-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.coupon-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* 券名是商家自由文本，长英文 / 编号必须能断，否则会把「已发」挤没 */
+.coupon-name {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1a1a1a;
+  word-break: break-all;
+}
+
+.coupon-status {
+  margin-left: 12rpx;
+  font-size: 22rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 18rpx;
+  background: #f2f3f5;
+  color: #8a8a8a;
+}
+
+.status-on {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+.coupon-face {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #d97600;
+  word-break: break-all;
+}
+
+.coupon-meta {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #8a8a8a;
+  word-break: break-all;
+}
+
+.coupon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #f4f5f7;
+}
+
+.act {
+  font-size: 26rpx;
+  color: #4a6fa5;
+  margin-right: 32rpx;
+}
+
+.act-primary {
+  color: #d97600;
+  font-weight: 600;
+}
+
+.btn-new {
+  margin: 28rpx auto 60rpx;
+  width: 320rpx;
+  height: 84rpx;
+  line-height: 84rpx;
+  text-align: center;
+  border-radius: 42rpx;
+  background: #ff9f1c;
+  color: #ffffff;
+  font-size: 28rpx;
+}
+
+/* ---------------- 编辑弹层 ---------------- */
+
+.mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  z-index: 20;
+}
+
+.panel {
+  width: 100%;
+  max-height: 84vh;
+  background: #ffffff;
+  border-radius: 24rpx 24rpx 0 0;
+  padding: 28rpx 24rpx calc(28rpx + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  text-align: center;
+  padding-bottom: 16rpx;
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 200rpx;
+  max-height: 66vh;
+}
+
+.panel-actions {
+  display: flex;
+  margin-top: 20rpx;
+}
+
+.panel-btn {
+  flex: 1;
+  height: 84rpx;
+  line-height: 84rpx;
+  text-align: center;
+  border-radius: 42rpx;
+  font-size: 28rpx;
+  background: #ff9f1c;
+  color: #ffffff;
+  margin-left: 16rpx;
+}
+
+.panel-btn:first-child {
+  margin-left: 0;
+}
+
+.panel-ghost {
+  background: #f2f3f5;
+  color: #4a4a4a;
+}
+
+.form-row {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f4f5f7;
+}
+
+.form-label {
+  font-size: 24rpx;
+  color: #8a8a8a;
+  margin-bottom: 10rpx;
+}
+
+.form-input {
+  width: 100%;
+  font-size: 28rpx;
+  color: #1a1a1a;
+}
+
+.form-picker {
+  font-size: 28rpx;
+  color: #1a1a1a;
+  padding: 8rpx 0;
+}
+
+.form-tip {
+  margin: 18rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #9a9a9a;
+  line-height: 1.6;
+}
+
+.field-btn {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 26rpx;
+  color: #4a6fa5;
+}

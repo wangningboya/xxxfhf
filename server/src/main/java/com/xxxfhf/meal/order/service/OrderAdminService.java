@@ -82,13 +82,20 @@ public class OrderAdminService {
     /** 结账后差异留痕（P0-1）。未结账的日子 recordAdjust 直接 return，不影响现有链路 */
     private final com.xxxfhf.meal.finance.service.FinanceSnapshotService snapshotService;
 
+    /**
+     * 券结算（v3.91）。拒单、同意取消、完成、核销四个终态入口都要调它，
+     * 漏一处的表现是「这单结束了但券还是使用中」，只有用户会撞上。
+     */
+    private final com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService;
+
     public OrderAdminService(OrderMapper orderMapper, OrderService orderService,
                              UserMapper userMapper, ServeDateClock clock,
                              NotifyService notifyService, OrderStatusLogService statusLogService,
                              OrderStatusLogMapper statusLogMapper, DictService dictService,
                              PrintService printService, ConfigService configService,
                              AppProperties appProperties,
-                             com.xxxfhf.meal.finance.service.FinanceSnapshotService snapshotService) {
+                             com.xxxfhf.meal.finance.service.FinanceSnapshotService snapshotService,
+                             com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService) {
         this.orderMapper = orderMapper;
         this.orderService = orderService;
         this.userMapper = userMapper;
@@ -102,6 +109,7 @@ public class OrderAdminService {
         this.appProperties = appProperties;
         // 结账后的每一次金额变化都要留痕（P0-1）：未结账的日子它直接 return，零成本
         this.snapshotService = snapshotService;
+        this.couponSettleService = couponSettleService;
     }
 
     /* ==================== 查询 ==================== */
@@ -530,6 +538,8 @@ public class OrderAdminService {
         log.info("商家拒单 orderNo={} 操作人={} 原收款状态={} 收款核实={} 原因={}",
                 order.getOrderNo(), operatorId, pay, claimed ? receipt : "无需核实", trimmed);
         Order rejected = orderService.require(orderId);
+        // 拒单 = 这单没了，券要退回（相对期顺延被锁时长；固定期已过节则置过期并发消息）
+        couponSettleService.settleOnTerminal(rejected);
         // 拒单必须通知到人：用户可能已经转了钱，只靠他自己刷页面发现太晚
         notifyService.rejected(rejected);
         return orderService.toView(rejected);
@@ -658,6 +668,10 @@ public class OrderAdminService {
         // 出餐与完成分成两个动作码：目标状态不同，商家在时间轴上一眼能看出这单走到哪一步
         statusLogService.record(orderId, transition.logAction(),
                 order.getStatus(), transition.target(), null, LocalDateTime.now());
+        if (transition == OrderTransition.COMPLETE) {
+            // 完成 = 券核销。放在消息之前，核销失败只记 WARN、不影响通知
+            couponSettleService.settleOnTerminal(advanced);
+        }
         if (transition == OrderTransition.READY) {
             // 自取单发「可以取餐了」+ 取餐码，配送单发「订单配送中」，模板由
             // NotifyService.ready 按取送方式分流 —— 两种单要说的不是同一句话
@@ -725,6 +739,8 @@ public class OrderAdminService {
                 order.getStatus(), OrderTransition.PICKUP.target(), "取餐码 " + trimmed,
                 LocalDateTime.now());
         Order finished = orderService.require(order.getId());
+        // 核销是自取单的「完成」入口：与手动点「完成订单」同样要把券结掉
+        couponSettleService.settleOnTerminal(finished);
         // 核销是自取单的「完成」入口，与手动点「完成订单」走同一条站内消息（只站内、不推送）
         notifyService.completed(finished);
         return orderService.toView(finished);
@@ -829,9 +845,31 @@ public class OrderAdminService {
     @Transactional
     public OrderService.OrderView confirmPayment(Long operatorId, Long orderId,
                                                  String payMethodRaw) {
+        return confirmPayment(operatorId, orderId, payMethodRaw, null);
+    }
+
+    /**
+     * 确认收款（v3.91 起带实收金额）。
+     *
+     * <p>{@code receivedAmount} 为空时按 {@code totalAmount} 落库（等价于「收的正好是应收」），
+     * 前端弹窗默认带出应收、可改。它与应收不一致时**只提示、不阻断**：
+     * 钱确实收了（用户付了原价、或少付几块），不让商家记账比记错更糟。
+     *
+     * <p><b>实收不进六桶与勾稽</b>：一笔应收 12 的单用户转了 15，若「已收」记 15，
+     * 则 12 − 15 = −3，勾稽天天报差额，而这不是错账、是多收了钱。
+     * 多收的部分走对账页的「收付差额」那一格，账平、钱也看得见。
+     */
+    @Transactional
+    public OrderService.OrderView confirmPayment(Long operatorId, Long orderId,
+                                                 String payMethodRaw, Integer receivedAmount) {
         Order order = orderService.require(orderId);
         String payMethod = dictService.requireValue(DictCodes.PAY_METHOD, "收款方式",
                 payMethodRaw, "确认收款");
+        if (receivedAmount != null && receivedAmount < 0) {
+            throw BizException.param("实收金额不能为负数");
+        }
+        // 实收默认等于应收：大多数单收的正好是应收，让商家每单都手填一遍只会逼他随便点
+        int received = receivedAmount == null ? order.receivedOrTotal() : receivedAmount;
         LocalDateTime now = LocalDateTime.now();
         // 单子已经死了（取消 / 拒单）才收到钱 → 只能退（v3.69）。
         // 若仍记成 paid，「已确认收款」桶只统计有效单，这笔钱在账上会直接消失：
@@ -843,6 +881,7 @@ public class OrderAdminService {
                 .set(Order::getPayStatus, target)
                 .set(Order::getPaidAt, now)
                 .set(Order::getPayMethod, payMethod)
+                .set(Order::getReceivedAmount, received)
                 .eq(Order::getId, orderId)
                 .in(Order::getPayStatus, List.of(PayStatus.UNPAID, PayStatus.CLAIMED));
         if (dead) {
@@ -854,16 +893,22 @@ public class OrderAdminService {
             throw BizException.conflict("当前收款状态是「" + PayStatus.label(order.getPayStatus())
                     + "」，不能确认收款");
         }
-        log.info("确认收款 orderNo={} 操作人={} 方式={} 目标状态={}",
-                order.getOrderNo(), operatorId, payMethod, target);
+        int diff = received - (order.getTotalAmount() == null ? 0 : order.getTotalAmount());
+        log.info("确认收款 orderNo={} 操作人={} 方式={} 目标状态={} 应收={} 实收={}",
+                order.getOrderNo(), operatorId, payMethod, target, order.getTotalAmount(), received);
+        // 与应收不一致时**不阻断但必须留痕**：事后从「收付差额」能还原是哪一单、差多少。
+        // 只靠对账页一个汇总数，商家只会看到「今天多了 3 块」却找不到是哪笔
+        String note = diff == 0 ? null
+                : "应收 " + yuan(order.getTotalAmount()) + " 元，实收 " + yuan(received)
+                        + " 元，" + (diff > 0 ? "多收 " : "少收 ") + yuan(Math.abs(diff)) + " 元";
         // from 取更新前的收款状态：未收款直接确认、用户声称后确认，时间轴上能分清这两种来路。
         // 死单直接转待退款记 pay.refunding —— 这时候商家做的其实是「确认这笔钱要退」
         statusLogService.record(orderId, dead ? OrderLogActions.PAY_REFUNDING : OrderLogActions.PAY_CONFIRM,
                 order.getPayStatus(), target,
-                dead ? "订单已关闭后确认收款，直接转待退款" : null, payMethod, now);
+                dead ? "订单已关闭后确认收款，直接转待退款" : note, payMethod, now);
         // 结账后补收不弹框，但必须留痕：否则用户看到「变动额」变了，却在差异清单里找不到原因
         snapshotService.recordPayStatusChange(order, order.getPayStatus(), target,
-                dead ? "订单已关闭后确认收款，直接转待退款" : null, operatorId);
+                dead ? "订单已关闭后确认收款，直接转待退款" : note, operatorId);
         return orderService.toView(orderService.require(orderId));
     }
 
@@ -1357,6 +1402,8 @@ public class OrderAdminService {
                     actorId);
             orderService.releaseStock(order);
             orderService.moveToRefundingIfPaid(orderId);
+            // 同意取消（含超时自动同意）= 这单没了，券退回。与用户自撤、拒单同一个结算入口
+            couponSettleService.settleOnTerminal(orderService.require(orderId));
         } else {
             int affected = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                     .set(Order::getCancelRequested, false)

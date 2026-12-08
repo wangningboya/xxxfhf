@@ -105,6 +105,26 @@ class StatServiceTest {
     /* ==================== 指标卡 ==================== */
 
     @Test
+    @DisplayName("优惠让利只算有效单：取消单的券已经退回，那笔让利没有真的发生")
+    void discountCountsValidOrdersOnly() {
+        Order used = paid(THU, 1200, List.of(item(1L, "饭", 1500, 1, List.of(dish(11L, 1)))));
+        used.setDiscountAmount(300);
+        Order noCoupon = paid(THU, 1500, List.of(item(1L, "饭", 1500, 1, List.of(dish(11L, 1)))));
+        // 取消单：券按 4.4 退回，discount_amount 还留在订单上，但让利不该计入
+        Order cancelled = order(THU, OrderStatus.CANCELLED, PayStatus.UNPAID, 1200,
+                List.of(item(1L, "饭", 1500, 1, List.of(dish(11L, 1)))));
+        cancelled.setDiscountAmount(300);
+        when(orderMapper.selectList(any())).thenReturn(List.of(used, noCoupon, cancelled));
+
+        StatService.StatOverview view = service.overview(THU, THU);
+
+        assertThat(view.discountAmount()).isEqualTo(300);
+        // 营业额是券后实收：1200 + 1500
+        assertThat(view.revenue()).isEqualTo(2700);
+    }
+
+
+    @Test
     @DisplayName("空区间：四个数全 0 或「—」，不抛异常")
     void emptyRange() {
         when(orderMapper.selectList(any())).thenReturn(List.of());

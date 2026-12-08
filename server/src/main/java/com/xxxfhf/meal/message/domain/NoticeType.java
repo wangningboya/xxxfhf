@@ -26,7 +26,15 @@ public enum NoticeType {
     ADDRESS_REJECTED("addressRejected", "地址未通过"),
 
     /** 地址被收回（active → pending）或被停用 → 归属用户 */
-    ADDRESS_REVOKED("addressRevoked", "地址已停用");
+    ADDRESS_REVOKED("addressRevoked", "地址已停用"),
+
+    /**
+     * 用券订单被取消/拒单，而券是**固定期券且活动已结束** → 归属用户。
+     *
+     * <p>这一条必须发：静默吞掉一张券，用户会在下次下单时发现「我明明有张券」却找不到，
+     * 然后来问。一条消息的成本远低于一次解释。相对有效期券退回后仍能用，不发。
+     */
+    COUPON_EXPIRED("couponExpired", "优惠券已失效");
 
     private final String code;
     private final String label;

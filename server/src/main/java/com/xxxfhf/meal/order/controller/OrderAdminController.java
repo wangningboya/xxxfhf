@@ -208,7 +208,7 @@ public class OrderAdminController {
         Long operatorId = UserContext.userId();
         return switch (request.action()) {
             case "confirm" -> ApiResponse.ok(orderAdminService.confirmPayment(
-                    operatorId, request.orderId(), request.payMethod()));
+                    operatorId, request.orderId(), request.payMethod(), request.receivedAmount()));
             case "revert" -> ApiResponse.ok(orderAdminService.revertPayment(
                     operatorId, request.orderId(), request.reason()));
             default -> throw com.xxxfhf.meal.common.BizException.param("action 只能是 confirm 或 revert");
@@ -327,7 +327,7 @@ public class OrderAdminController {
         return ApiResponse.ok(orderService.createForUser(request.userId(),
                 new OrderService.CreateCommand(request.serveDate(), request.deliveryType(),
                         request.addressId(), request.pickupSlot(), request.remark(),
-                        request.items(), null),
+                        request.items(), null, request.couponItemId()),
                 Boolean.TRUE.equals(request.force())));
     }
 
@@ -346,6 +346,12 @@ public class OrderAdminController {
      * @param force  地址不可用时是否强制下单（默认 false 返回 409）。只跳过地址可用性，
      *               「地址不存在」「不是该用户的地址」仍然拒
      */
+    /**
+     * @param force        地址不可用时是否强制下单（商家二次确认后放行）
+     * @param couponItemId 使用的券（{@code user_coupon.id}），券属于**被代下单的用户**。
+     *                     代客下单可用券（优惠券需求 3.2「推定项」）：顾客在群里说
+     *                     「用我那张券」，商家替他下，券的归属与统计都记在顾客头上
+     */
     public record ProxyRequest(
             @NotNull(message = "请选择下单用户") Long userId,
             String serveDate,
@@ -354,7 +360,8 @@ public class OrderAdminController {
             String pickupSlot,
             String remark,
             @NotEmpty(message = "请选择盒饭") List<OrderService.ItemInput> items,
-            Boolean force) {
+            Boolean force,
+            Long couponItemId) {
     }
 
     /**
@@ -423,11 +430,19 @@ public class OrderAdminController {
      * <p>v3.50 起 {@code action = revert} 必须带 {@code reason}：原因会原样进用户的
      * 站内消息。校验放在 Service 里（按 action 分支），不在这里加 {@code @NotBlank}。
      */
+    /**
+     * 收款操作。
+     *
+     * @param receivedAmount 实收金额（分）。**仅 confirm 用**，可空 —— 为空按应收落库。
+     *                       与应收不一致时只留痕不阻断：钱确实收了，不让记账比记错更糟。
+     *                       旧版页面不传这个字段也能正常收款，不会因为上线顺序不同而 400
+     */
     public record PaymentRequest(
             @NotNull(message = "缺少订单 ID") Long orderId,
             @NotBlank(message = "缺少操作类型") String action,
             String payMethod,
-            String reason) {
+            String reason,
+            Integer receivedAmount) {
     }
 
     public record IdRequest(@NotNull(message = "缺少订单 ID") Long orderId) {

@@ -87,11 +87,12 @@ class BuiltinRoleInitializerTest {
     }
 
     @Test
-    @DisplayName("重跑 02-data.sql 后被覆盖回 19 项：启动时补回 task.view")
+    @DisplayName("重跑 02-data.sql 后被覆盖回旧项数：启动时补回 task.view")
     void missingPermissionIsRestored() {
         List<String> stale = new ArrayList<>(List.of(Perms.ALL));
         stale.remove(Perms.TASK_VIEW);
-        assertThat(stale).hasSize(19);
+        // 不写死数字：内置角色每加一个权限项，这里跟着走，否则每加一项就要来改一次
+        assertThat(stale).hasSize(Perms.ALL.length - 1);
         Role role = merchant(stale);
         when(roleMapper.selectOne(any())).thenReturn(role);
 

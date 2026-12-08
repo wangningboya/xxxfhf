@@ -78,6 +78,42 @@ public final class MoneyCalc {
     }
 
     /**
+     * 商家确认收款时记下的**实收金额**（分），为空回退订单合计。
+     *
+     * <p>回退是为了兼容券上线前的历史单：那时没有「实收」这一列，
+     * 系统默认为「用户按应收金额转账」，回退合计与当时的语义一致。
+     *
+     * <p><b>六桶不读这一列</b>，只有「渠道汇总」与「收付差额」读它。
+     * 六桶要是按实收算，一笔应收 12、实收 15 的单会让勾稽每天报 −3，
+     * 而那不是错账，是多收了钱。
+     */
+    public static int receivedAmount(Order order) {
+        return order.getReceivedAmount() == null ? amountOf(order) : order.getReceivedAmount();
+    }
+
+    /**
+     * 收付差额（分）= 实收 − 应收。正数多收、负数少收。
+     *
+     * <p>只对「钱真的进过口袋」的单有意义，见 {@link #moneyCameIn}。
+     */
+    public static int payDelta(Order order) {
+        return receivedAmount(order) - amountOf(order);
+    }
+
+    /**
+     * 钱是否真的进过口袋：{@code paid} / {@code refunding} / {@code refunded}。
+     *
+     * <p>后两者也算 —— 它们都经历过「确认收款」这一步，只是后来许出去要还。
+     * 只在 {@code paid} 上算收付差额，会出现「一单转待退款，差额凭空消失」，
+     * 商家会以为多收的钱被系统吞了。
+     */
+    public static boolean moneyCameIn(Order order) {
+        String pay = order.getPayStatus() == null ? "" : order.getPayStatus();
+        return PayStatus.PAID.equals(pay) || PayStatus.REFUNDING.equals(pay)
+                || PayStatus.REFUNDED.equals(pay);
+    }
+
+    /**
      * 是否计入「订单数」与「销量」：只看 {@link OrderStatus#PREP_INCLUDED}。
      *
      * <p>待接单不算 —— 还没接，商家没备料；取消 / 拒单不算 —— 没做。

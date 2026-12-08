@@ -1,0 +1,183 @@
+<view class="page">
+  <view class="card">
+    <view class="field">
+      <input class="field-input" placeholder="搜索券名称" placeholder-class="ph"
+             value="{{keyword}}" bindinput="onKeyword" bindconfirm="onSearch" />
+      <view class="field-btn" bindtap="onSearch">搜索</view>
+    </view>
+    <view class="chips">
+      <view
+        wx:for="{{statusFilters}}"
+        wx:key="key"
+        class="chip {{status === item.key ? 'chip-active' : ''}}"
+        data-key="{{item.key}}"
+        bindtap="onStatus"
+      >{{item.label}}</view>
+    </view>
+  </view>
+
+  <view wx:if="{{loading}}" class="empty"><view class="empty-title">加载中…</view></view>
+
+  <view wx:elif="{{!list.length}}" class="empty">
+    <view class="empty-title">还没有优惠券</view>
+    <view class="empty-desc">在网页后台新建券，再来这里发放、管理</view>
+  </view>
+
+  <view wx:for="{{list}}" wx:key="id" class="card">
+    <view class="coupon-head">
+      <view class="coupon-title">
+        <text class="coupon-name">{{item.name}}</text>
+        <text class="coupon-status {{item.isActive ? 'status-on' : ''}}">{{item.statusLabel}}</text>
+      </view>
+      <text class="coupon-face">{{item.deductionText}}</text>
+    </view>
+
+    <view class="coupon-meta">{{item.thresholdText}} · {{item.scopeText || '全部商品'}}</view>
+    <view class="coupon-meta">{{item.validRangeText}} · 每人限领 {{item.perUserLimit || '不限'}}</view>
+    <view class="coupon-meta">已发 {{item.qtyText}}</view>
+    <view class="coupon-meta" wx:if="{{item.remark}}">备注：{{item.remark}}</view>
+
+    <view class="coupon-actions">
+      <view class="act" data-id="{{item.id}}" bindtap="onOpenRecords">核销明细</view>
+      <view wx:if="{{canManage}}" class="act" data-id="{{item.id}}" bindtap="onEdit">编辑</view>
+      <view
+        wx:if="{{canManage}}"
+        class="act"
+        data-id="{{item.id}}"
+        data-status="{{item.status}}"
+        bindtap="onToggleStatus"
+      >{{item.isActive ? '停发' : '启用'}}</view>
+      <view
+        wx:if="{{canManage && item.canGrant}}"
+        class="act act-primary"
+        data-id="{{item.id}}"
+        data-name="{{item.name}}"
+        bindtap="onOpenGrant"
+      >发券</view>
+    </view>
+  </view>
+
+  <!-- 新建入口已移除：券只能从网页后台建，这里只编辑 / 启停 / 发放 / 撤回 -->
+
+  <!-- 编辑弹层 -->
+  <view class="mask" wx:if="{{form}}" bindtap="onCloseForm">
+    <view class="panel" catchtap="noop">
+      <view class="panel-title">{{form.id ? '编辑优惠券' : '新建优惠券'}}</view>
+      <scroll-view class="panel-body" scroll-y>
+        <view class="form-row">
+          <view class="form-label">券名称</view>
+          <input class="form-input" value="{{form.name}}" data-field="name" bindinput="onFormInput"
+                 placeholder="如：满 20 减 3" placeholder-class="ph" maxlength="50" />
+        </view>
+
+        <view class="form-row">
+          <view class="form-label">减免方式</view>
+          <view class="chips">
+            <view wx:for="{{modes}}" wx:key="key"
+                  class="chip {{form.deductionMode === item.key ? 'chip-active' : ''}}"
+                  data-key="{{item.key}}" bindtap="onPickMode">{{item.label}}</view>
+          </view>
+        </view>
+
+        <view class="form-row">
+          <view class="form-label">门槛金额（元）</view>
+          <input class="form-input" type="digit" value="{{form.thresholdYuan}}" data-field="thresholdYuan"
+                 bindinput="onFormInput" placeholder="0 = 无门槛" placeholder-class="ph" />
+        </view>
+
+        <block wx:if="{{form.deductionMode === 'AMOUNT'}}">
+          <view class="form-row">
+            <view class="form-label">减免金额（元）</view>
+            <input class="form-input" type="digit" value="{{form.discountYuan}}" data-field="discountYuan"
+                   bindinput="onFormInput" placeholder="如 3" placeholder-class="ph" />
+          </view>
+        </block>
+        <block wx:else>
+          <view class="form-row">
+            <view class="form-label">折扣率（1~99）</view>
+            <input class="form-input" type="number" value="{{form.discountPercent}}"
+                   data-field="discountPercent" bindinput="onFormInput"
+                   placeholder="90 = 9 折" placeholder-class="ph" />
+          </view>
+          <view class="form-row">
+            <view class="form-label">最高减（元，可空）</view>
+            <input class="form-input" type="digit" value="{{form.maxDiscountYuan}}"
+                   data-field="maxDiscountYuan" bindinput="onFormInput"
+                   placeholder="不填 = 不封顶" placeholder-class="ph" />
+          </view>
+        </block>
+
+        <view class="form-row">
+          <view class="form-label">适用范围</view>
+          <view class="chips">
+            <view class="chip {{form.scopeType === 'ALL' ? 'chip-active' : ''}}" bindtap="onPickScopeAll">
+              全部商品
+            </view>
+            <view class="chip" bindtap="noop">指定分类（请在网页后台设置）</view>
+          </view>
+        </view>
+
+        <view class="form-row">
+          <view class="form-label">有效期</view>
+          <view class="chips">
+            <view wx:for="{{validTypes}}" wx:key="key"
+                  class="chip {{form.validType === item.key ? 'chip-active' : ''}}"
+                  data-key="{{item.key}}" bindtap="onPickValidType">{{item.label}}</view>
+          </view>
+        </view>
+
+        <block wx:if="{{form.validType === 'RELATIVE'}}">
+          <view class="form-row">
+            <view class="form-label">领取后多少天生效</view>
+            <input class="form-input" type="number" value="{{form.delayDays}}" data-field="delayDays"
+                   bindinput="onFormInput" placeholder="0 = 领取即生效" placeholder-class="ph" />
+          </view>
+          <view class="form-row">
+            <view class="form-label">生效后有效天数</view>
+            <input class="form-input" type="number" value="{{form.validDays}}" data-field="validDays"
+                   bindinput="onFormInput" placeholder="1~365" placeholder-class="ph" />
+          </view>
+          <view class="form-tip">
+            到期 = 生效时刻 + N×24 小时。延迟天数按 24 小时算，且不占有效天数 ——
+            填「2 天生效、5 天有效」就是完整可用 5 天。
+          </view>
+        </block>
+        <block wx:else>
+          <view class="form-row">
+            <view class="form-label">开始日期</view>
+            <picker mode="date" value="{{form.validStart}}" data-field="validStart" bindchange="onPickDate">
+              <view class="form-picker">{{form.validStart || '选择日期'}}</view>
+            </picker>
+          </view>
+          <view class="form-row">
+            <view class="form-label">结束日期</view>
+            <picker mode="date" value="{{form.validEnd}}" data-field="validEnd" bindchange="onPickDate">
+              <view class="form-picker">{{form.validEnd || '选择日期'}}</view>
+            </picker>
+          </view>
+        </block>
+
+        <view class="form-row">
+          <view class="form-label">发行总量</view>
+          <input class="form-input" type="number" value="{{form.totalQty}}" data-field="totalQty"
+                 bindinput="onFormInput" placeholder="0 = 不限" placeholder-class="ph" />
+        </view>
+        <view class="form-row">
+          <view class="form-label">每人限领</view>
+          <input class="form-input" type="number" value="{{form.perUserLimit}}" data-field="perUserLimit"
+                 bindinput="onFormInput" placeholder="0 = 不限" placeholder-class="ph" />
+        </view>
+        <view class="form-row">
+          <view class="form-label">内部备注</view>
+          <input class="form-input" value="{{form.remark}}" data-field="remark" bindinput="onFormInput"
+                 placeholder="用户看不到" placeholder-class="ph" maxlength="200" />
+        </view>
+        <view class="form-tip">新建后是「草稿」，启用后才能发放。</view>
+      </scroll-view>
+      <view class="panel-actions">
+        <view class="panel-btn panel-ghost" bindtap="onCloseForm">取消</view>
+        <view class="panel-btn" bindtap="onSubmitForm">{{saving ? '保存中…' : '保存'}}</view>
+      </view>
+    </view>
+  </view>
+</view>

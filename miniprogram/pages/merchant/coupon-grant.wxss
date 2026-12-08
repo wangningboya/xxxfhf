@@ -1,0 +1,48 @@
+@import "./merchant.wxss";
+
+.grant-tip {
+  margin-top: 12rpx;
+  font-size: 22rpx;
+  color: #9a9a9a;
+  line-height: 1.6;
+}
+
+.field-btn {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 26rpx;
+  color: #4a6fa5;
+}
+
+.user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.user-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.user-name {
+  font-size: 28rpx;
+  color: #1a1a1a;
+  /* 昵称是用户自由填的，长英文 / 表情必须能断 */
+  word-break: break-all;
+}
+
+.grant-btn {
+  flex-shrink: 0;
+  margin-left: 20rpx;
+  padding: 12rpx 32rpx;
+  border-radius: 30rpx;
+  background: #fff3e0;
+  color: #d97600;
+  font-size: 26rpx;
+}
+
+.grant-btn-done {
+  background: #f2f3f5;
+  color: #a8a8a8;
+}

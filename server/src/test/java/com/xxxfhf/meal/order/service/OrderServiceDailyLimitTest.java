@@ -107,13 +107,16 @@ class OrderServiceDailyLimitTest {
     void setUp() {
         service = new OrderService(orderMapper, menuMapper, addressService, userMapper, clock,
                 configService, numberService, accessGuard, notifyService, dictService,
-                statusLogService, contentSecurity, qrCodeService, snapshotService, auditService);
+                statusLogService, contentSecurity, qrCodeService, snapshotService, auditService,
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponService.class),
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class),
+                comboMapperStub());
     }
 
     /** 只走「自助下单、明天那顿」这一条路；明细留空，让未超限的用例在明细校验处停下 */
     private OrderService.CreateCommand cmd(List<OrderService.ItemInput> items, String requestId) {
         return new OrderService.CreateCommand(null, "pickup", null, "11:00-11:30", null,
-                items, requestId);
+                items, requestId, null);
     }
 
     private List<OrderService.ItemInput> oneItem() {
@@ -212,5 +215,22 @@ class OrderServiceDailyLimitTest {
                 .containsExactlyInAnyOrder(OrderStatus.PENDING_ACCEPT, OrderStatus.ACCEPTED,
                         OrderStatus.READY, OrderStatus.COMPLETED)
                 .doesNotContain(OrderStatus.CANCELLED, OrderStatus.REJECTED);
+    }
+
+    /**
+     * 盒饭分类查询的桩。
+     *
+     * <p>下单要把 {@code category_code} 落进 {@code items[].category}（分类券靠它判适用范围），
+     * 这些用例都不关心具体分类，返回空表即可 —— 目录里查不到就落 null，
+     * 归入「未分类」，与历史订单没有分类快照是同一种语义。
+     */
+    @SuppressWarnings("unchecked")
+    private static com.xxxfhf.meal.goods.mapper.ComboMapper comboMapperStub() {
+        com.xxxfhf.meal.goods.mapper.ComboMapper mapper =
+                org.mockito.Mockito.mock(com.xxxfhf.meal.goods.mapper.ComboMapper.class);
+        org.mockito.Mockito.lenient()
+                .when(mapper.selectBatchIds(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Collections.emptyList());
+        return mapper;
     }
 }

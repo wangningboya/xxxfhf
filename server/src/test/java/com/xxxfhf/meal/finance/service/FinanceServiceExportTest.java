@@ -44,7 +44,8 @@ import static org.mockito.Mockito.lenient;
  * <p>三条不能破的规矩：
  * <ul>
  *   <li>三个 Sheet 的名字与顺序固定，新表往后加；已有名字列序不动（会计手里有按列位置取数的旧表）；</li>
- *   <li>渠道表末尾必须有 <b>合计 / 净已收 / 差</b> 三行 —— 只给各渠道的数字，对不上时只能回来问开发；</li>
+ *   <li>渠道表末尾必须有 <b>合计 / 净已收 / 收付差额 / 差</b> 四行 —— 只给各渠道的数字，对不上时只能回来问开发；
+ *       （v3.91 券上线后加了「收付差额」：渠道记实收、六桶记券后应收，缺这一行这张表天天报不平）</li>
  *   <li>差额行要自己下判断（「对得上」/「请核查」），不能把差额丢给人去看。</li>
  * </ul>
  */
@@ -195,7 +196,7 @@ class FinanceServiceExportTest {
     }
 
     @Test
-    @DisplayName("渠道 Sheet 末尾三行：合计 / 净已收 / 差，且差行为 0 时自己写「对得上」")
+    @DisplayName("渠道 Sheet 末尾四行：合计 / 净已收 / 收付差额 / 差，且差行为 0 时自己写「对得上」")
     void methodSheetEndsWithSelfCheckRows() throws IOException {
         // 现金收 15 元、支付宝收 41 元；两单退款方式记成了微信，各退 13 / 14 元
         Order cash = order(1, OrderStatus.COMPLETED, PayStatus.PAID, "cash", 1500);
@@ -212,15 +213,20 @@ class FinanceServiceExportTest {
             Sheet sheet = workbook.getSheet("按收款方式");
             int last = lastRow(sheet);
 
-            assertEquals("合计", text(sheet, last - 2, COL_NAME));
-            assertTrue(text(sheet, last - 1, COL_NAME).startsWith("净已收"));
+            assertEquals("合计", text(sheet, last - 3, COL_NAME));
+            assertTrue(text(sheet, last - 2, COL_NAME).startsWith("净已收"));
+            // 券上线后渠道表记实收、六桶记券后应收，两者之间必然夹着这一行
+            assertTrue(text(sheet, last - 1, COL_NAME).startsWith("收付差额"),
+                    "实际是 " + text(sheet, last - 1, COL_NAME));
             assertTrue(text(sheet, last, COL_NAME).startsWith("差"));
 
             // 收到 15 + 41 + 13 + 14 = 83 元；退出 13 + 14 = 27；净 56
-            assertEquals("83.00", text(sheet, last - 2, COL_AMOUNT));
-            assertEquals("27.00", text(sheet, last - 2, COL_AMOUNT + 2));
-            assertEquals("56.00", text(sheet, last - 1, COL_AMOUNT + 6));
-            // 两个独立来源（渠道合计 / 六桶净已收）并排，差值必须是 0
+            assertEquals("83.00", text(sheet, last - 3, COL_AMOUNT));
+            assertEquals("27.00", text(sheet, last - 3, COL_AMOUNT + 2));
+            assertEquals("56.00", text(sheet, last - 2, COL_AMOUNT + 6));
+            // 没填实收 = 收到即应收，差额这行必须是 0，不能是空白
+            assertEquals("0.00", text(sheet, last - 1, COL_AMOUNT + 6));
+            // 两个独立来源（渠道合计 / 六桶净已收 + 差额）并排，差值必须是 0
             assertEquals("0.00", text(sheet, last, COL_AMOUNT + 6));
 
             Sheet summary = workbook.getSheetAt(0);
@@ -236,6 +242,29 @@ class FinanceServiceExportTest {
     }
 
     @Test
+    @DisplayName("券后应收 12、实收 15：渠道记 15，六桶记 12，差额 3 单列，差行仍对得上")
+    void methodSheetSeparatesPaymentDeltaFromBuckets() throws IOException {
+        // 用户不知道有券、按原价转了 15。若把「已收」记成 15，勾稽 12 − 15 = −3，
+        // 每天都报不平 —— 而这不是错账，是多收了钱
+        Order order = order(1, OrderStatus.COMPLETED, PayStatus.PAID, "wechat", 1500);
+        order.setDiscountAmount(300);
+        order.setTotalAmount(1200);
+        order.setReceivedAmount(1500);
+        givenOrders(order);
+
+        try (Workbook workbook = open(service.export(DAY))) {
+            Sheet sheet = workbook.getSheet("按收款方式");
+            int last = lastRow(sheet);
+
+            assertEquals("15.00", text(sheet, last - 3, COL_AMOUNT), "渠道表记的是钱实际进了多少");
+            assertEquals("12.00", text(sheet, last - 2, COL_AMOUNT + 6), "六桶记券后应收");
+            assertEquals("3.00", text(sheet, last - 1, COL_AMOUNT + 6), "多收的 3 元要单独摆出来");
+            assertEquals("对得上", text(sheet, last, COL_AMOUNT + 8),
+                    "15 = 12 + 3，不应该因为多收就报「请核查」");
+        }
+    }
+
+    @Test
     @DisplayName("取消单的钱还挂在已收款：渠道合计与净已收差出来，差额行写「请核查」")
     void methodSheetFlagsMoneyLeftOnCancelledOrder() throws IOException {
         // 单子取消了，但收款状态没跟着改回去 —— 钱还在渠道里，六桶已经不认它
@@ -246,8 +275,10 @@ class FinanceServiceExportTest {
             Sheet sheet = workbook.getSheet("按收款方式");
             int last = lastRow(sheet);
 
-            assertEquals("10.00", text(sheet, last - 2, COL_AMOUNT + 6), "渠道合计仍算着这 10 元");
-            assertEquals("0.00", text(sheet, last - 1, COL_AMOUNT + 6), "六桶不认取消单，净已收为 0");
+            assertEquals("10.00", text(sheet, last - 3, COL_AMOUNT + 6), "渠道合计仍算着这 10 元");
+            assertEquals("0.00", text(sheet, last - 2, COL_AMOUNT + 6), "六桶不认取消单，净已收为 0");
+            // 这单没填实收，差额为 0；差异全部来自「取消单的钱还挂着」，不该被差额吃掉
+            assertEquals("0.00", text(sheet, last - 1, COL_AMOUNT + 6));
             assertEquals("10.00", text(sheet, last, COL_AMOUNT + 6), "差额要显式写出来");
             assertEquals("请核查", text(sheet, last, COL_AMOUNT + 8),
                     "差额不为 0 时不能只给数字，得直接告诉会计要查");
@@ -263,8 +294,8 @@ class FinanceServiceExportTest {
 
         try (Workbook workbook = open(service.export(DAY))) {
             Sheet sheet = workbook.getSheet("按收款方式");
-            // 两个渠道行（未记录 + 现金）+ 三行自校验
-            assertEquals(5, lastRow(sheet));
+            // 两个渠道行（未记录 + 现金）+ 四行自校验
+            assertEquals(6, lastRow(sheet));
 
             boolean foundUnrecorded = false;
             for (int i = 1; i <= lastRow(sheet); i++) {

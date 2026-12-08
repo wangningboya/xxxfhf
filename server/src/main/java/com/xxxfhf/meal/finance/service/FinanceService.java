@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -68,12 +69,25 @@ public class FinanceService {
         Accumulator claimed = new Accumulator();
         Accumulator refunding = new Accumulator();
         Accumulator refunded = new Accumulator();
+        // 收付差额：券上线后用户转账金额可能与系统应收不一致（付了原价 / 少付几块）。
+        // 单独一格，不进六桶 —— 详见下面 payDelta 的注释
+        Accumulator payDelta = new Accumulator();
+        List<PayDeltaRow> payDeltaRows = new ArrayList<>();
 
         for (Order order : orders) {
             int amount = MoneyCalc.amountOf(order);
             boolean valid = MoneyCalc.isValid(order);
             if (valid) {
                 receivable.add(amount);
+            }
+            if (MoneyCalc.moneyCameIn(order)) {
+                int delta = MoneyCalc.payDelta(order);
+                if (delta != 0) {
+                    // 差额为 0 的不进明细：这一格要回答「哪几单收错了」，而不是「哪几单收对了」
+                    payDelta.add(delta);
+                    payDeltaRows.add(new PayDeltaRow(order.getOrderNo(), amount,
+                            MoneyCalc.receivedAmount(order), delta));
+                }
             }
             switch (order.getPayStatus() == null ? "" : order.getPayStatus()) {
                 // 已取消 / 已拒单的「未收款」不计入未收：那笔钱本来就不该收，算进去等于虚增欠款
@@ -106,7 +120,11 @@ public class FinanceService {
         return new FinanceSummary(date, receivable.toBucket(), paid.toBucket(), unpaid.toBucket(),
                 claimed.toBucket(), refunding.toBucket(), refunded.toBucket(), orders.size(),
                 check(orders, receivable, paid, unpaid, claimed, refunding, refunded),
-                byMethod(orders));
+                byMethod(orders),
+                // 收付差额倒序：差额大的先看，商家通常先处理最扎眼那几笔
+                new PayDelta(payDelta.total(), payDelta.size(), payDeltaRows.stream()
+                        .sorted(Comparator.comparingInt(row -> -Math.abs(row.delta())))
+                        .toList()));
     }
 
     /**
@@ -135,13 +153,16 @@ public class FinanceService {
         Map<String, int[]> pending = new LinkedHashMap<>();
         for (Order order : orders) {
             String pay = order.getPayStatus() == null ? "" : order.getPayStatus();
-            int amount = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
             if (PayStatus.PAID.equals(pay) || PayStatus.REFUNDING.equals(pay)
                     || PayStatus.REFUNDED.equals(pay)) {
-                accumulate(received, blankToEmpty(order.getPayMethod()), amount);
+                // 这张表要跟微信/支付宝账单对，所以「收到」必须用**真实到账额**（实收），
+                // 不用应收。券后应收 12、用户付了 15 的单，账单上是 15
+                accumulate(received, blankToEmpty(order.getPayMethod()),
+                        MoneyCalc.receivedAmount(order));
             }
             if (PayStatus.REFUNDING.equals(pay)) {
-                accumulate(pending, blankToEmpty(order.getPayMethod()), amount);
+                accumulate(pending, blankToEmpty(order.getPayMethod()),
+                        MoneyCalc.receivedAmount(order));
             }
             if (PayStatus.REFUNDED.equals(pay)) {
                 int back = MoneyCalc.refundedAmount(order);
@@ -334,6 +355,8 @@ public class FinanceService {
                     OrderStatus.label(order.getStatus()),
                     PayStatus.label(order.getPayStatus()),
                     order.getTotalAmount() == null ? 0 : order.getTotalAmount(),
+                    order.discountOrZero(),
+                    order.getReceivedAmount() == null ? -1 : order.getReceivedAmount(),
                     // 非已退款的单这里是 0，前端只在已退款行上展示
                     PayStatus.REFUNDED.equals(order.getPayStatus()) ? MoneyCalc.refundedAmount(order) : 0,
                     order.getRefundRemark(),
@@ -428,11 +451,18 @@ public class FinanceService {
         }
         methodRows.add(new MethodExcelRow("合计", yuan(sumReceived), 0, yuan(sumRefunded), 0,
                 yuan(sumPending), 0, yuan(sumNet), sumMismatch, ""));
-        methodRows.add(new MethodExcelRow("净已收（与「对账汇总」同口径，应为上面的合计）", "", 0, "", 0,
+        // 渠道表的口径是「钱实际进了哪个口袋」，所以「收到」用的是实收金额；
+        // 六桶的口径是「券后应收该收多少」。两者相差的正是收付差额 —— 不放进来，
+        // 这张表看上去就永远差那么几十块，会计会以为渠道记错了
+        int delta = summary.payDelta() == null ? 0 : summary.payDelta().amount();
+        methodRows.add(new MethodExcelRow("净已收（六桶口径，券后应收）", "", 0, "", 0,
                 "", 0, yuan(summary.check().netReceived()), 0, ""));
-        methodRows.add(new MethodExcelRow("差（合计 − 净已收，不为 0 说明有取消单的钱还挂着）", "", 0, "", 0,
-                "", 0, yuan(sumNet - summary.check().netReceived()), 0,
-                sumNet == summary.check().netReceived() ? "对得上" : "请核查"));
+        methodRows.add(new MethodExcelRow("收付差额（实收 − 券后应收）", "", 0, "", 0,
+                "", 0, yuan(delta), 0, delta == 0 ? "每单实收都等于应付" : "多收为正、少收为负，见明细"));
+        methodRows.add(new MethodExcelRow(
+                "差（合计 − 净已收 − 收付差额，不为 0 说明有取消单的钱还挂着）", "", 0, "", 0,
+                "", 0, yuan(sumNet - summary.check().netReceived() - delta), 0,
+                sumNet == summary.check().netReceived() + delta ? "对得上" : "请核查"));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ExcelWriter writer = EasyExcel.write(out).build()) {
@@ -500,6 +530,14 @@ public class FinanceService {
         private Bucket toBucket() {
             return new Bucket(amount, count);
         }
+
+        private int total() {
+            return amount;
+        }
+
+        private int size() {
+            return count;
+        }
     }
 
     /* ==================== 视图 ==================== */
@@ -511,7 +549,44 @@ public class FinanceService {
                                  Bucket claimed, Bucket refunding, Bucket refunded, int orderCount,
                                  FinanceCheck check,
                                  /** 按收款方式拆的口袋账（P0-2）；历史单无方式的归「未记录」 */
-                                 List<MethodSummary> byMethod) {
+                                 List<MethodSummary> byMethod,
+                                 /** 收付差额（实收 − 应收）：不参与六桶，单列一格 */
+                                 PayDelta payDelta) {
+    }
+
+    /**
+     * 收付差额。
+     *
+     * <p>券上线后，应收是**券后应付**，而用户转账时可能付了原价（不知道有券）、
+     * 或少付几块（自己抹零）。系统原先看不见这笔差 —— 现在商家确认收款时填实收金额，
+     * 差额就能算出来了。
+     *
+     * <p><b>为什么不并进六桶</b>：一笔应收 12、实收 15 的单，若「已收」记 15，
+     * 则勾稽 12 − 15 = −3，每天报差额，而这不是错账、是多收了钱。
+     * 把「多收」放单独一格，账平、钱也能看见 —— 两者本来就不是一回事。
+     *
+     * <p>负数代表少收：该收 12 只收到 10，多半是用户抹零或商家让步。
+     *
+     * @param amount 差额合计（分），正数多收、负数少收
+     * @param count  有差额的单数
+     * @param rows   差额明细，按差额绝对值倒序（最扎眼的先看）
+     */
+    public record PayDelta(int amount, int count, List<PayDeltaRow> rows) {
+
+        /** 有没有需要商家看的差额 */
+        public boolean abnormal() {
+            return amount != 0;
+        }
+    }
+
+    /**
+     * @param delta 该单差额（分）：实收 − 应收
+     */
+    public record PayDeltaRow(String orderNo, int receivable, int received, int delta) {
+
+        public boolean over() {
+            return delta > 0;
+        }
     }
 
     /**
@@ -562,6 +637,10 @@ public class FinanceService {
 
     public record FinanceRow(String orderNo, String contactName, String deliveryType,
                              String statusLabel, String payStatusLabel, int totalAmount,
+                             /** 优惠额（分）：`totalAmount` 是券后应付，没有它就看不懂「这单怎么 15 变 12」 */
+                             int discountAmount,
+                             /** 实收（分）：-1 表示还没填。与「填了 0」是两件事，不能混成一个数 */
+                             int receivedAmount,
                              /** 实际退款额（分）：只有「已退款」的行有值，其余为 0 */
                              int refundAmount, String refundRemark,
                              String items) {

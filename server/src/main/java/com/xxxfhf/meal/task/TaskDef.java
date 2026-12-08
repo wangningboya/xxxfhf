@@ -57,7 +57,20 @@ public enum TaskDef {
 
     QR_CLEANUP("qr-cleanup", "小程序码清理", Level.P2,
             "app.schedule.qr-cleanup-cron", "0 40 3 * * *", 0,
-            "删除超过保留天数的小程序码文件。重复执行安全。");
+            "删除超过保留天数的小程序码文件。重复执行安全。"),
+
+    /**
+     * 优惠券过期（v3.91）。
+     *
+     * <p><b>不塞进 {@code expire-order}</b>：那个任务扫的是订单表，与券的口径完全不同，
+     * 混在一起后「这个任务跑了 3 秒」查不出是哪一段慢。
+     *
+     * <p>只处理 {@code UNUSED}：使用中的券到期了也不能改状态 —— 它正被一张订单占着，
+     * 那张单完成后要记「已使用」，中途改成过期就核销不上了。
+     */
+    COUPON_EXPIRE("coupon-expire", "优惠券过期标记", Level.P1,
+            "app.schedule.coupon-expire-cron", "0 20 0 * * *", 0,
+            "把未使用且已过到期时刻的优惠券标记为已过期。使用中的券不动，重复执行安全。");
 
     /**
      * 告警级别。{@code failThreshold} 是「连续失败几次才升级为红点」。

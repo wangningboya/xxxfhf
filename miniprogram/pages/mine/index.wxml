@@ -28,7 +28,8 @@
       data-action="{{item.key}}"
       bindtap="onTapCell"
     >
-      <image class="grid-icon" src="{{item.icon}}" mode="aspectFit" />
+      <image class="grid-icon" wx:if="{{item.icon}}" src="{{item.icon}}" mode="aspectFit" />
+      <view class="grid-icon grid-icon-text" wx:else>{{item.text}}</view>
       <view class="grid-label">{{item.label}}</view>
     </view>
   </view>

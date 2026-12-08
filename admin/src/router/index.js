@@ -53,6 +53,18 @@ const routes = [
         meta: { title: '盒饭管理', perm: 'combo.manage' },
       },
       {
+        // 优惠券（v3.91）：券模板与「我的券」是两件事，模板是商家建的，流水是用户手上的实例。
+        // 模板页带核销明细抽屉，流水页是跨模板的检索 —— 商家找「某个人的某张券」时用后者
+        path: 'coupon',
+        component: () => import('../views/marketing/CouponList.vue'),
+        meta: { title: '优惠券', perms: ['coupon.view', 'coupon.manage'] },
+      },
+      {
+        path: 'coupon-records',
+        component: () => import('../views/marketing/CouponRecordList.vue'),
+        meta: { title: '券流水', perms: ['coupon.view', 'coupon.manage'] },
+      },
+      {
         path: 'menu',
         component: () => import('../views/menu/DailyMenu.vue'),
         meta: { title: '每日选品', perm: 'menu.manage' },
@@ -171,6 +183,8 @@ export function firstAllowed(auth) {
     ['/address', ['user.address']],
     ['/dish', ['dish.manage']],
     ['/combo', ['combo.manage']],
+    ['/coupon', ['coupon.view', 'coupon.manage']],
+    ['/coupon-records', ['coupon.view', 'coupon.manage']],
     ['/menu', ['menu.manage']],
     ['/spec', ['combo.manage']],
     ['/region', ['region.manage']],

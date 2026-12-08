@@ -99,7 +99,8 @@ class OrderAdminServiceRejectTest {
     void setUp() {
         service = new OrderAdminService(orderMapper, orderService, userMapper, clock,
                 notifyService, statusLogService, statusLogMapper, dictService, printService,
-                configService, appProperties, snapshotService);
+                configService, appProperties, snapshotService,
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class));
 
         order = new Order();
         order.setId(ORDER_ID);

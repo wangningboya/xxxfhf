@@ -55,7 +55,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores/auth';
 import { useDictStore } from '../stores/dict';
-import { DataLine, Goods, Setting, Tickets } from '@element-plus/icons-vue';
+import { DataLine, Discount, Goods, Setting, Tickets } from '@element-plus/icons-vue';
 
 const auth = useAuthStore();
 const dict = useDictStore();
@@ -116,6 +116,17 @@ const MENU_GROUPS = [
       { path: '/combo', title: '盒饭管理', perm: 'combo.manage' },
       { path: '/spec', title: '规格组', perm: 'combo.manage' },
       { path: '/menu', title: '每日选品', perm: 'menu.manage' },
+    ],
+  },
+  {
+    // 营销单独一组：券是「发给人的东西」，不是商品也不是账。
+    // 塞进「商品与菜单」会让商家以为券和盒饭一样是货架上的货
+    key: 'marketing',
+    title: '营销',
+    icon: Discount,
+    items: [
+      { path: '/coupon', title: '优惠券', perms: ['coupon.view', 'coupon.manage'] },
+      { path: '/coupon-records', title: '券流水', perms: ['coupon.view', 'coupon.manage'] },
     ],
   },
   {

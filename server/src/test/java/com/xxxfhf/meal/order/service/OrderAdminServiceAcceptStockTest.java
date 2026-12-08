@@ -95,7 +95,8 @@ class OrderAdminServiceAcceptStockTest {
     void setUp() {
         service = new OrderAdminService(orderMapper, orderService, userMapper, clock,
                 notifyService, statusLogService, statusLogMapper, dictService, printService,
-                configService, appProperties, snapshotService);
+                configService, appProperties, snapshotService,
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class));
         // 批量上限：多数用例都要过这一关；提前抛的用例用不到，lenient 避免严格桩报错
         lenient().when(configService.getPositiveInt(anyString(), anyInt())).thenReturn(20);
     }

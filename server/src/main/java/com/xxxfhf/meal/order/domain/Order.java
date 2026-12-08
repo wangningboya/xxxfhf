@@ -68,7 +68,35 @@ public class Order {
     private Integer goodsAmount;
     private Integer specAmount;
     private Integer deliveryFee;
+
+    /**
+     * 优惠金额（分），**下单快照**，未用券为 0。
+     *
+     * <p>改券模板、停发券、撤回券都**不回写这里** —— 与「金额四件套都是快照」
+     * 同一条铁律：历史订单与对账只读落库那一刻的数。
+     */
+    private Integer discountAmount;
+
+    /**
+     * 券后应付（分）= {@code goodsAmount + specAmount + deliveryFee − discountAmount}。
+     *
+     * <p><b>语义在 v3.91 收敛</b>：此前等于前三项之和。全系统（六桶、勾稽、退款上限、
+     * 日结快照、经营分析、渠道汇总）都读这一列，让它继续表示「原价」就要在每一处
+     * 再减一次优惠 —— 六处各减一次，迟早有一处忘了减，而那一处会把账算多。
+     * 改成「这是你要收的钱」，既有消费方一个都不用改。
+     */
     private Integer totalAmount;
+
+    /**
+     * 实收金额（分）：商家确认收款时填，默认带出 {@code totalAmount}。
+     *
+     * <p><b>不进六桶与勾稽</b>，只用于渠道汇总的「收到」列与对账页的「收付差额」。
+     * 一笔应收 12 的单用户转了 15，若「已收」记 15，则 12 − 15 = −3，勾稽天天报差额，
+     * 而这不是错账、是多收了钱。把「多收」放单独一格，账平、钱也看得见。
+     *
+     * <p>为空表示历史单（v3.91 之前没有这个概念），一律回退 {@code totalAmount}。
+     */
+    private Integer receivedAmount;
 
     /** pending_accept / accepted / ready / completed / cancelled / rejected（ready：自取=待取餐，配送=配送中） */
     private String status;
@@ -244,6 +272,44 @@ public class Order {
 
     public void setDeliveryFee(Integer deliveryFee) {
         this.deliveryFee = deliveryFee;
+    }
+
+    public Integer getDiscountAmount() {
+        return discountAmount;
+    }
+
+    public void setDiscountAmount(Integer discountAmount) {
+        this.discountAmount = discountAmount;
+    }
+
+    public Integer getReceivedAmount() {
+        return receivedAmount;
+    }
+
+    public void setReceivedAmount(Integer receivedAmount) {
+        this.receivedAmount = receivedAmount;
+    }
+
+    /** 优惠金额（分），空值按 0 —— 历史单没有这一列 */
+    public int discountOrZero() {
+        return discountAmount == null ? 0 : discountAmount;
+    }
+
+    /**
+     * 原价（分）= 商品 + 规格 + 配送。**只用于展示「优惠前多少」**，不参与任何账务计算。
+     *
+     * <p>不额外存一列：它是三个快照的派生值，存了就有第四个可能与前三项不一致的数。
+     */
+    public int originalAmount() {
+        int goods = goodsAmount == null ? 0 : goodsAmount;
+        int spec = specAmount == null ? 0 : specAmount;
+        int delivery = deliveryFee == null ? 0 : deliveryFee;
+        return goods + spec + delivery;
+    }
+
+    /** 实收金额（分）：为空回退 {@code totalAmount}，兼容 v3.91 之前的历史单 */
+    public int receivedOrTotal() {
+        return receivedAmount == null ? (totalAmount == null ? 0 : totalAmount) : receivedAmount;
     }
 
     public Integer getTotalAmount() {
