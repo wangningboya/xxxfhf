@@ -41,7 +41,7 @@ public class PrintController {
      * 也避免逐单取详情触发风控。
      */
     @PostMapping("/labels")
-    @RequirePerm({Perms.ORDER_VIEW, Perms.ORDER_ACCEPT})
+    @RequirePerm(Perms.ORDER_VIEW)
     public ApiResponse<PrintService.LabelsResult> labels(@Valid @RequestBody LabelsRequest request) {
         return ApiResponse.ok(printService.labels(request.orderIds()));
     }
@@ -53,7 +53,7 @@ public class PrintController {
      * 已经出的纸都有记录；攒到最后一次提交的话，中断就全丢了。
      */
     @PostMapping("/page")
-    @RequirePerm({Perms.ORDER_VIEW, Perms.ORDER_ACCEPT})
+    @RequirePerm(Perms.ORDER_VIEW)
     public ApiResponse<Void> page(@Valid @RequestBody PageRequest request) {
         printService.recordPage(UserContext.userId(),
                 new PrintService.ReportCommand(request.batchNo(), request.orderId(), request.pageKey(),

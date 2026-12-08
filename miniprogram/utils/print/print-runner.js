@@ -116,18 +116,21 @@ function renderPage(model, component, canvasId, opts) {
       await drawElement(elements[i]);
     }
 
-    // 截图必须在 endDrawLabel 之前：SDK 取完像素收尾时可能清画布，之后再截容易拿到白图。
+    // 旧版 CanvasContext 只在 endDrawLabel 内部执行 draw()：drawText/drawLine 只排队
+    // 不落画布，endDrawLabel 之前截到的必然是白图（精臣示例项目 print-renderer.js 同样
+    // 在 endDrawLabel 之后才截图）。endDrawLabel 渲染完不清画布，此刻截才有内容。
     // 截图失败只降级成空路径，绝不阻断后面的打印。
+    const result = await JCAPI.endDrawLabel(model.gapType || 1);
+    if (!result || !result.data) {
+      throw new Error('标签像素读取失败');
+    }
+
     let previewPath = '';
     if (opts && opts.snapshot) {
       const tempPath = await preview.snapshot(component, canvasId || 'test');
       previewPath = preview.persist(tempPath, model.pageKey);
     }
 
-    const result = await JCAPI.endDrawLabel(model.gapType || 1);
-    if (!result || !result.data) {
-      throw new Error('标签像素读取失败');
-    }
     return Object.assign({}, result, { previewPath });
   });
 }

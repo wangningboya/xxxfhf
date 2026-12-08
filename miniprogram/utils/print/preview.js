@@ -39,8 +39,9 @@ function ymd(date) {
 }
 
 /**
- * 把页面上的标签画布截成图片。必须在 `JCAPI.endDrawLabel()` 之前调用：
- * SDK 取完像素收尾时可能清画布，之后再截容易拿到白图。
+ * 把页面上的标签画布截成图片。必须在 `JCAPI.endDrawLabel()` **之后**调用：
+ * 旧版 CanvasContext 只在 endDrawLabel 内部执行 draw()，之前画布是空的，
+ * 截图只会拿到白图。endDrawLabel 渲染完不清画布，此刻截才有内容。
  *
  * 失败一律 resolve 空串：预览是辅助功能，绝不能因为它阻断打印。
  */
@@ -53,7 +54,11 @@ function snapshot(component, canvasId) {
         destWidth: 560,
         destHeight: 320,
         success: (res) => resolve((res && res.tempFilePath) || ''),
-        fail: () => resolve(''),
+        fail: (err) => {
+          // 空白弹层最常见的原因就是截图失败被静默吞掉，留一条日志便于真机排查
+          console.warn('[打印] 预览截图失败', err);
+          resolve('');
+        },
       },
       component
     );
