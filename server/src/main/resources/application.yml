@@ -128,8 +128,9 @@ app:
     # 日结兜底（P0-1）：替没手动结账的日子补结。供餐日之后第 2 天凌晨 2 点，
     # 那时尾款基本收完、过期关单任务也已跑完，结出来的数字是干净的
     finance-close-cron: "${APP_FINANCE_CLOSE_CRON:0 0 2 * * *}"
-    # 优惠券过期标记（v3.91）：未使用且已过到期时刻 → 已过期。与订单任务分开，口径不同
-    coupon-expire-cron: "${APP_COUPON_EXPIRE_CRON:0 20 0 * * *}"
+    # 优惠券过期标记（v3.91）：未使用且已过到期时刻 → 已过期。与订单任务分开，口径不同。
+    # 每小时整点跑一次：券过期到标记的最大延迟从 24 小时压到 1 小时（v3.94 调整）
+    coupon-expire-cron: "${APP_COUPON_EXPIRE_CRON:0 0 * * * *}"
     enabled: ${APP_SCHEDULE_ENABLED:true}
   finance:
     # 兜底最多往回看多少天。上线前更早的历史不批量钉成「正式账」——
