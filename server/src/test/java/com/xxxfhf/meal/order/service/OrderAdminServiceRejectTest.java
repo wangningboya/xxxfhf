@@ -88,6 +88,13 @@ class OrderAdminServiceRejectTest {
     private OrderAdminService service;
     private Order order;
 
+    /**
+     * 券结算必须能被 verify —— 内联 {@code mock(...)} 传进构造器就再也没法断言。
+     * 「拒单了但券还是使用中」这类问题后台完全看不出来，只能靠这一条 verify 挡住。
+     */
+    private final com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService =
+            org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class);
+
     /** 纯单元测试没有 MyBatis 上下文，lambda 列名需要先有实体列缓存 */
     @BeforeAll
     static void initTableInfo() {
@@ -99,8 +106,7 @@ class OrderAdminServiceRejectTest {
     void setUp() {
         service = new OrderAdminService(orderMapper, orderService, userMapper, clock,
                 notifyService, statusLogService, statusLogMapper, dictService, printService,
-                configService, appProperties, snapshotService,
-                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class));
+                configService, appProperties, snapshotService, couponSettleService);
 
         order = new Order();
         order.setId(ORDER_ID);
@@ -184,6 +190,18 @@ class OrderAdminServiceRejectTest {
 
         verify(orderService).moveToRefundingIfPaid(ORDER_ID);
         verify(orderService, never()).voidClaim(any(), any());
+    }
+
+    @Test
+    @DisplayName("拒单必须结算券：漏了这一处，用户那张券会永久卡在「使用中」")
+    void rejectSettlesCoupon() {
+        order.setPayStatus(PayStatus.UNPAID);
+        when(orderMapper.update(isNull(), any())).thenReturn(1);
+
+        reject(null);
+
+        // 断言的是「谁调了它」，不是 settleOnTerminal 内部怎么算 —— 那部分由 CouponSettleServiceTest 钉
+        verify(couponSettleService).settleOnTerminal(any());
     }
 
     @Test

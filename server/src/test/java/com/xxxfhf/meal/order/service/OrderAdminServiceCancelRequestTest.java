@@ -88,6 +88,10 @@ class OrderAdminServiceCancelRequestTest {
     private OrderAdminService service;
     private Order order;
 
+    /** 提成字段才能 verify：同意取消是六个券结算入口之一（见技术文档 4.20.10） */
+    private final com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService =
+            org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class);
+
     /** 纯单元测试没有 MyBatis 上下文，lambda 列名需要先有实体列缓存 */
     @BeforeAll
     static void initTableInfo() {
@@ -99,8 +103,7 @@ class OrderAdminServiceCancelRequestTest {
     void setUp() {
         service = new OrderAdminService(orderMapper, orderService, userMapper, clock,
                 notifyService, statusLogService, statusLogMapper, dictService, printService,
-                configService, appProperties, snapshotService,
-                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class));
+                configService, appProperties, snapshotService, couponSettleService);
 
         order = new Order();
         order.setId(ORDER_ID);
@@ -132,6 +135,8 @@ class OrderAdminServiceCancelRequestTest {
         // 清不掉这一列，超时任务会把已处理的单再扫一遍
         assertThat(wrapper.getSqlSet()).contains("cancel_requested_at=#{");
         verify(notifyService).cancelApproved(any(Order.class));
+        // 同意取消 = 这单没了，券要退回；漏了它用户那张券永远卡在「使用中」
+        verify(couponSettleService).settleOnTerminal(any());
     }
 
     @Test

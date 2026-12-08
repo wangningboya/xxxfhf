@@ -112,6 +112,10 @@ class OrderServiceCancelRequestTest {
     private OrderService service;
     private Order order;
 
+    /** 提成字段才能 verify：用户自行取消是六个券结算入口之一（见技术文档 4.20.10） */
+    private final com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService =
+            org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class);
+
     /** 纯单元测试没有 MyBatis 上下文，lambda 列名需要先有实体列缓存 */
     @BeforeAll
     static void initTableInfo() {
@@ -125,7 +129,7 @@ class OrderServiceCancelRequestTest {
                 configService, numberService, accessGuard, notifyService, dictService,
                 statusLogService, contentSecurity, qrCodeService, snapshotService, auditService,
                 org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponService.class),
-                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class),
+                couponSettleService,
                 comboMapperStub());
 
         order = new Order();
@@ -201,6 +205,8 @@ class OrderServiceCancelRequestTest {
         // 直接取消走的是状态流转动作码，不是申请
         verify(statusLogService, never()).record(eq(ORDER_ID), eq(OrderLogActions.EVENT_CANCEL_APPLY),
                 any(), any(), any(), any(LocalDateTime.class));
+        // 取消 = 这单没了，券必须退回（顺延被锁时长 / 固定期已过节置过期）
+        verify(couponSettleService).settleOnTerminal(any());
     }
 
     @Test

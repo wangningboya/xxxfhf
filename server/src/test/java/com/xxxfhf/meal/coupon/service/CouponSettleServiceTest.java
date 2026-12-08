@@ -287,6 +287,49 @@ class CouponSettleServiceTest {
         verify(userCouponMapper, never()).selectList(any());
     }
 
+    @Test
+    @DisplayName("locked_at 为空（老数据 / 异常中断）：按「刚锁上」处理，不顺延也不炸")
+    void nullLockedAtTreatedAsJustLocked() {
+        LocalDateTime expireAt = LocalDateTime.now().plusDays(3);
+        UserCoupon item = locked(99L, 11L, expireAt, null);
+        givenLocked(item);
+        when(couponService.couponsOf(any())).thenReturn(Map.of(7L, coupon(ValidType.RELATIVE)));
+
+        service.settleOnTerminal(order(500L, OrderStatus.CANCELLED));
+
+        ArgumentCaptor<LocalDateTime> captor = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(userCouponMapper).releaseItem(eq(99L), eq(500L), any(), captor.capture());
+        // 没有锁定时刻就没有「被锁了多久」可还：顺延 0 秒，而不是把 null 当 1970
+        assertThat(Math.abs(Duration.between(expireAt, captor.getValue()).getSeconds()))
+                .isLessThan(5);
+    }
+
+    @Test
+    @DisplayName("模板已被删：按固定期券处理（原样退回），不能因为查不到模板就置过期")
+    void deletedTemplateTreatedAsFixed() {
+        LocalDateTime expireAt = LocalDateTime.now().plusDays(2);
+        givenLocked(locked(99L, 11L, expireAt, LocalDateTime.now().minusHours(1)));
+        when(couponService.couponsOf(any())).thenReturn(Map.of());
+
+        service.settleOnTerminal(order(500L, OrderStatus.CANCELLED));
+
+        verify(userCouponMapper).releaseItem(99L, 500L, expireAt.minusDays(7), expireAt);
+        verify(userCouponMapper, never()).expireItem(anyLong(), anyLong());
+    }
+
+    @Test
+    @DisplayName("退回时券已被别处改过（影响 0 行）：不抛异常、也不发假消息")
+    void releaseAffectingZeroRowsIsSilent() {
+        givenLocked(locked(99L, 11L, LocalDateTime.now().minusHours(1), LocalDateTime.now()));
+        when(couponService.couponsOf(any())).thenReturn(Map.of(7L, coupon(ValidType.FIXED)));
+        when(userCouponMapper.expireItem(anyLong(), anyLong())).thenReturn(0);
+
+        service.settleOnTerminal(order(500L, OrderStatus.CANCELLED));
+
+        // 没改到行还发「券已失效」= 告诉用户一件没发生的事
+        verify(messageService, never()).recordToUser(anyLong(), any(), anyString(), anyString());
+    }
+
     /* ==================== 过期任务 ==================== */
 
     @Test

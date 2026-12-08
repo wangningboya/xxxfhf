@@ -150,6 +150,22 @@ class CouponServiceUsableTest {
     }
 
     @Test
+    @DisplayName("模板已停发，用户手上那张券照常可用：停发只管「不再发新的」（F-L02 的卖点）")
+    void stoppedTemplateDoesNotAffectIssuedCoupons() {
+        givenItems(item(99L, 7L, CouponState.UNUSED, 3));
+        Coupon stopped = coupon(7L, "满 10 减 3", 1000, 300);
+        stopped.setStatus(com.xxxfhf.meal.coupon.domain.CouponStatus.STOPPED);
+        when(couponMapper.selectBatchIds(any())).thenReturn(List.of(stopped));
+
+        CouponService.UsableCoupons view = service.usable(USER, order15(), NOW);
+
+        // 可用性判定只看 user_coupon 的状态与时刻，根本不读模板状态 —— 这一条是刻意的：
+        // 强制作废已发出的券会引发投诉，「不想再发」与「把发出去的收回来」是两件事
+        assertThat(view.usableCount()).isEqualTo(1);
+        assertThat(view.usable().get(0).discountAmount()).isEqualTo(300);
+    }
+
+    @Test
     @DisplayName("未达门槛的券也要返回，并写清「还差多少」——只给灰按钮用户不知道差在哪")
     void belowThresholdStillListedWithShortfall() {
         givenItems(item(99L, 7L, CouponState.UNUSED, 3));

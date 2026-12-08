@@ -676,6 +676,176 @@ class CouponServiceGrantTest {
         assertThat(view.totalQty()).isEqualTo(200);
     }
 
+    /* ==================== 边界与状态机（v2.00 补齐） ==================== */
+
+    @Test
+    @DisplayName("选了但一行都没选中（[null, null]）：报「请选择用户」，不能返回「成功 0 张」")
+    void nullOnlyUserIdsRejected() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 1));
+
+        assertThatThrownBy(() -> service.grant(1L, 7L,
+                java.util.Arrays.asList((Long) null, (Long) null), "B1"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("请选择要发放的用户");
+        // 走到「成功 0 张」的话，商家以为发完了，群里一张券都没有
+        verify(userCouponMapper, never()).occupyIssueQty(anyLong(), anyInt());
+    }
+
+    @Test
+    @DisplayName("批次号边界：正好 32 字符放行，33 字符拒（列宽就是 32）")
+    void batchNoBoundary() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 0));
+        givenUser(11L, AuditStatus.APPROVED);
+
+        String exactly32 = "B".repeat(32);
+        CouponService.GrantResult result = service.grant(1L, 7L, List.of(11L), exactly32);
+        assertThat(result.batchNo()).hasSize(32);
+
+        assertThatThrownBy(() -> service.grant(1L, 7L, List.of(11L), "B".repeat(33)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("批次号过长");
+    }
+
+    @Test
+    @DisplayName("发行总量恰好等于本次人数：可以发（不是「必须留余量」）")
+    void totalQtyExactlyEqualsCount() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 2, 0));
+        givenUser(11L, AuditStatus.APPROVED);
+        givenUser(12L, AuditStatus.APPROVED);
+
+        CouponService.GrantResult result = service.grant(1L, 7L, List.of(11L, 12L), "B1");
+
+        assertThat(result.granted()).isEqualTo(2);
+        verify(userCouponMapper).occupyIssueQty(7L, 2);
+    }
+
+    @Test
+    @DisplayName("已持有「限领 − 1」张：还能再发一张（差一张才是边界）")
+    void heldOneLessThanLimitStillGranted() {
+        givenCoupon(coupon(CouponStatus.ACTIVE, 0, 2));
+        givenUser(11L, AuditStatus.APPROVED);
+        when(userCouponMapper.selectCount(any())).thenReturn(1L);
+
+        CouponService.GrantResult result = service.grant(1L, 7L, List.of(11L), "B1");
+
+        assertThat(result.granted()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("结束日期就是今天：合法（当天 23:59:59 才到期），只有早于今天才算过去")
+    void validEndTodayIsLegal() {
+        CouponService.SaveCommand cmd = new CouponService.SaveCommand("今天到期券",
+                DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
+                0, 0, ValidType.FIXED, LocalDate.now().minusDays(3), LocalDate.now(), null,
+                0, GrantType.MANUAL, null);
+
+        CouponService.CouponView view = service.create(1L, cmd);
+
+        assertThat(view.validEnd()).isEqualTo(LocalDate.now());
+    }
+
+    @Test
+    @DisplayName("单日券：开始日与结束日同一天，合法")
+    void singleDayCouponIsLegal() {
+        CouponService.SaveCommand cmd = new CouponService.SaveCommand("单日券",
+                DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
+                0, 0, ValidType.FIXED, LocalDate.now(), LocalDate.now(), null,
+                0, GrantType.MANUAL, null);
+
+        assertThat(service.create(1L, cmd).validEnd()).isEqualTo(LocalDate.now());
+    }
+
+    @Test
+    @DisplayName("结束日早于开始日：拒，别存一张永远用不了的券")
+    void startAfterEndRejected() {
+        CouponService.SaveCommand cmd = new CouponService.SaveCommand("反着填",
+                DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
+                0, 0, ValidType.FIXED, LocalDate.now().plusDays(5), LocalDate.now().plusDays(2),
+                null, 0, GrantType.MANUAL, null);
+
+        assertThatThrownBy(() -> service.create(1L, cmd))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("不能早于");
+    }
+
+    @Test
+    @DisplayName("有效天数边界：1 与 365 放行，0 与 366 拒")
+    void validDaysBoundary() {
+        assertThat(service.create(1L, relativeCmd(1)).validDays()).isEqualTo(1);
+        assertThat(service.create(1L, relativeCmd(365)).validDays()).isEqualTo(365);
+
+        assertThatThrownBy(() -> service.create(1L, relativeCmd(0)))
+                .isInstanceOf(BizException.class).hasMessageContaining("1~365");
+        assertThatThrownBy(() -> service.create(1L, relativeCmd(366)))
+                .isInstanceOf(BizException.class).hasMessageContaining("1~365");
+    }
+
+    @Test
+    @DisplayName("停发后可以再启用：启停是开关，不是单向闸门")
+    void stoppedCanBeReactivated() {
+        Coupon stopped = coupon(CouponStatus.STOPPED, 100, 1);
+        when(couponMapper.selectById(7L)).thenReturn(stopped);
+
+        CouponService.CouponView view = service.changeStatus(1L, 7L, "ACTIVE");
+
+        assertThat(view.status()).isEqualTo(CouponStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("草稿里的半成品启用时被拦：有效期没填全，发出去就是一张废券")
+    void halfBakedDraftCannotBeActivated() {
+        Coupon draft = coupon(CouponStatus.DRAFT, 100, 1);
+        draft.setValidType(ValidType.FIXED);
+        draft.setValidStart(null);
+        draft.setValidEnd(null);
+        when(couponMapper.selectById(7L)).thenReturn(draft);
+
+        assertThatThrownBy(() -> service.changeStatus(1L, 7L, "ACTIVE"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("必须填起止日期");
+    }
+
+    @Test
+    @DisplayName("撤回已使用的券：文案要说清当前是「已使用」，不是一句「操作失败」")
+    void revokeUsedCouponExplainsStatus() {
+        UserCoupon item = new UserCoupon();
+        item.setId(99L);
+        item.setCouponId(7L);
+        item.setUserId(11L);
+        item.setStatus(CouponState.USED);
+        when(userCouponMapper.selectById(99L)).thenReturn(item);
+        when(userCouponMapper.revokeUnused(99L, 1L, "发错了")).thenReturn(0);
+
+        assertThatThrownBy(() -> service.revoke(1L, 99L, "发错了"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已使用")
+                .hasMessageContaining("只有未使用");
+    }
+
+    @Test
+    @DisplayName("重复撤回：第二次打不到行，报「只有未使用」，且不再还量")
+    void revokeTwiceExplainsStatus() {
+        UserCoupon item = new UserCoupon();
+        item.setId(99L);
+        item.setCouponId(7L);
+        item.setUserId(11L);
+        item.setStatus(CouponState.UNUSED);
+        when(userCouponMapper.selectById(99L)).thenReturn(item);
+        when(userCouponMapper.revokeUnused(99L, 1L, "发错了")).thenReturn(0);
+
+        assertThatThrownBy(() -> service.revoke(1L, 99L, "发错了"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("只有未使用");
+        verify(userCouponMapper, never()).giveBackIssueQty(anyLong(), anyInt());
+    }
+
+    /** 相对期券，只关心有效天数 */
+    private CouponService.SaveCommand relativeCmd(int validDays) {
+        return new CouponService.SaveCommand("天数券", DeductionMode.AMOUNT, 0, 300,
+                null, null, ScopeType.ALL, null, 0, 0, ValidType.RELATIVE,
+                null, null, validDays, 0, GrantType.MANUAL, null);
+    }
+
     /** 供上面那个用例传哨兵值；与实现里同一个常量 */
     private static final class CouponServiceTestSupport {
         private static final String MISSING = "__MISSING_DICT_ITEM__";

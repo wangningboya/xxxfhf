@@ -364,6 +364,164 @@ class CouponCalcTest {
         }
     }
 
+    /* ==================== 边界（v2.00 补齐） ==================== */
+
+    /**
+     * 这一组全部是「差一分、差一天、差一个等号」的输入。
+     *
+     * <p>它们之所以必须有：把 {@code apply < threshold} 写成 {@code <=}，日常用例
+     * （25 元过 20 门槛、12 元不到门槛）**全都还是绿的**，只有「刚好 20 元」的券被静默判死 ——
+     * 而那恰恰是商家最常配的一档。边界用例的作用不是提高覆盖率，是让「差一个等号」必红。
+     */
+    @Nested
+    @DisplayName("边界：差一分 / 差一天 / 差一个等号")
+    class Boundaries {
+
+        @Test
+        @DisplayName("可用金额恰好等于门槛：必须可用（< 写成 <= 就差这一条）")
+        void exactThresholdIsUsable() {
+            CouponCalc.Result result = CouponCalc.evaluate(
+                    List.of(item(1L, "盒饭", 2000, 1, "bento", 0)),
+                    amountCoupon(2000, 300), null, NOW.plusDays(1), NOW);
+
+            assertThat(result.usable()).isTrue();
+            assertThat(result.discountAmount()).isEqualTo(300);
+            assertThat(result.reason()).isEqualTo(CouponCalc.Reason.OK);
+        }
+
+        @Test
+        @DisplayName("差 1 分未达门槛：shortfall 精确到 1 分，别报成「还差 ¥0.01 可用」以外的数")
+        void oneCentBelowThreshold() {
+            CouponCalc.Result result = CouponCalc.evaluate(
+                    List.of(item(1L, "盒饭", 1999, 1, "bento", 0)),
+                    amountCoupon(2000, 300), null, NOW.plusDays(1), NOW);
+
+            assertThat(result.usable()).isFalse();
+            assertThat(result.reason()).isEqualTo(CouponCalc.Reason.BELOW_THRESHOLD);
+            assertThat(result.shortfall()).isEqualTo(1);
+            assertThat(result.reasonText()).isEqualTo("还差 ¥0.01 可用");
+        }
+
+        @Test
+        @DisplayName("可用金额只有 1 分：兜底至少付 1 分后减 0 → 判「不适用」，不能成 0 元单")
+        void tinyAmountCannotBecomeFree() {
+            CouponCalc.Result result = CouponCalc.evaluate(
+                    List.of(item(1L, "袋装小菜", 1, 1, "drink", 0)),
+                    amountCoupon(0, 500), null, NOW.plusDays(1), NOW);
+
+            assertThat(result.usable()).isFalse();
+            // 不给「减 0 元」的成功结果：那会让订单带着一张已核销的券、金额一分没变
+            assertThat(result.reason()).isEqualTo(CouponCalc.Reason.SCOPE_EMPTY);
+            assertThat(result.discountAmount()).isZero();
+        }
+
+        @Test
+        @DisplayName("折扣率边界：1 表示 1 折（减 99%），99 表示减 1%，都不报错")
+        void rateExtremes() {
+            assertThat(CouponCalc.discountOf(10000, rateCoupon(1, null))).isEqualTo(9900);
+            assertThat(CouponCalc.discountOf(10000, rateCoupon(99, null))).isEqualTo(100);
+        }
+
+        @Test
+        @DisplayName("封顶恰好等于理论减免：不越界、也不无故少减")
+        void capEqualsTheoretical() {
+            // 1000 分打 9 折 = 减 100 分，封顶也正好 100
+            assertThat(CouponCalc.discountOf(1000, rateCoupon(90, 100))).isEqualTo(100);
+        }
+
+        @Test
+        @DisplayName("封顶低于理论减免：按封顶减")
+        void capBelowTheoretical() {
+            // 10000 分打 9 折 = 减 1000，封顶 500
+            assertThat(CouponCalc.discountOf(10000, rateCoupon(90, 500))).isEqualTo(500);
+        }
+
+        @Test
+        @DisplayName("四舍五入：250 分减 5% = 12.5 分 → 13 分（向下取整会变成 12）")
+        void halfUpRounding() {
+            assertThat(CouponCalc.discountOf(250, rateCoupon(95, null))).isEqualTo(13);
+        }
+
+        @Test
+        @DisplayName("空明细：可用金额 0，判不适用而不是「无门槛券可用」")
+        void emptyItemsIsScopeEmpty() {
+            CouponCalc.Result result = CouponCalc.evaluate(List.of(), amountCoupon(0, 300),
+                    null, NOW.plusDays(1), NOW);
+
+            assertThat(result.usable()).isFalse();
+            assertThat(result.reason()).isEqualTo(CouponCalc.Reason.SCOPE_EMPTY);
+        }
+
+        @Test
+        @DisplayName("分类券的值全是空白：等于不适用任何商品，不能当作「全适用」")
+        void blankScopeValuesMatchesNothing() {
+            assertThat(CouponCalc.applyAmount(
+                    List.of(item(1L, "盒饭", 2000, 1, "bento", 0)), categoryCoupon("  ")))
+                    .isZero();
+        }
+
+        @Test
+        @DisplayName("历史明细没有分类快照：对分类券不适用（不猜、不当全适用）")
+        void missingCategoryIsNotApplicable() {
+            assertThat(CouponCalc.applyAmount(
+                    List.of(item(1L, "老订单", 2000, 1, null, 0)), categoryCoupon("bento")))
+                    .isZero();
+        }
+
+        @Test
+        @DisplayName("已过期 + 分类不适用同时成立：先报「已过期」，别让用户去换商品")
+        void expiredWinsOverScopeMismatch() {
+            CouponCalc.Result result = CouponCalc.evaluate(
+                    List.of(item(1L, "自制菜", 2000, 1, "homemade", 0)),
+                    categoryCoupon("bento"), null, NOW.minusDays(1), NOW);
+
+            assertThat(result.reason()).isEqualTo(CouponCalc.Reason.EXPIRED);
+            assertThat(result.reasonText()).isEqualTo("这张券已过期");
+        }
+
+        @Test
+        @DisplayName("未生效 + 分类不适用同时成立：先报「X 才生效」，换商品是白费力气")
+        void notYetWinsOverScopeMismatch() {
+            CouponCalc.Result result = CouponCalc.evaluate(
+                    List.of(item(1L, "自制菜", 2000, 1, "homemade", 0)),
+                    categoryCoupon("bento"), NOW.plusDays(2), NOW.plusDays(10), NOW);
+
+            assertThat(result.reason()).isEqualTo(CouponCalc.Reason.NOT_YET);
+            assertThat(result.reasonText()).contains("才生效");
+        }
+
+        @Test
+        @DisplayName("存量券没有 start_at：按已生效处理，不能一律判「未生效」")
+        void nullStartAtMeansEffective() {
+            CouponCalc.Result result = CouponCalc.evaluate(
+                    List.of(item(1L, "盒饭", 2000, 1, "bento", 0)),
+                    amountCoupon(0, 300), null, NOW.plusDays(1), NOW);
+
+            assertThat(result.usable()).isTrue();
+        }
+
+        @Test
+        @DisplayName("存量券没有 expire_at：按不过期处理（不该出现，但历史数据可能有）")
+        void nullExpireAtMeansNeverExpires() {
+            CouponCalc.Result result = CouponCalc.evaluate(
+                    List.of(item(1L, "盒饭", 2000, 1, "bento", 0)),
+                    amountCoupon(0, 300), null, null, NOW);
+
+            assertThat(result.usable()).isTrue();
+        }
+
+        @Test
+        @DisplayName("门槛 0 与 null 等价：都表示无门槛")
+        void nullThresholdIsNoThreshold() {
+            Coupon coupon = amountCoupon(0, 300);
+            coupon.setThresholdAmount(null);
+
+            assertThat(CouponCalc.thresholdText(coupon)).isEqualTo("无门槛");
+            assertThat(CouponCalc.evaluate(List.of(item(1L, "盒饭", 100, 1, "bento", 0)),
+                    coupon, null, NOW.plusDays(1), NOW).usable()).isTrue();
+        }
+    }
+
     /* ==================== 夹具 ==================== */
 
     private static OrderItem item(Long comboId, String name, int price, int qty,

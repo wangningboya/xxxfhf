@@ -234,6 +234,11 @@ public class CouponService {
                 targets.add(id);
             }
         }
+        if (targets.isEmpty()) {
+            // 上面那条只拦得住 null / 空列表；[null, null] 这种「选了但一行都没选中」
+            // 会一路走到「成功 0 张」—— 商家看到的是发放完成了，群里一张券都没有
+            throw BizException.param("请选择要发放的用户");
+        }
         if (targets.size() > MAX_GRANT_USERS) {
             throw BizException.param("一次最多发 " + MAX_GRANT_USERS + " 人，请分批发放");
         }
@@ -467,8 +472,7 @@ public class CouponService {
                     user == null ? "" : maskPhone(user.getPhone()),
                     item.getStatus(), CouponState.label(item.getStatus()),
                     item.getReceivedAt(), item.getExpireAt(),
-                    item.getUsedAt(), item.getUsedOrderId() == null
-                            ? null : orderNos.get(item.getUsedOrderId()),
+                    item.getUsedAt(), orderNoOf(item, orderNos),
                     item.getBatchNo(), item.getOperatorId(),
                     item.getOperatorId() == null || item.getOperatorId() == 0
                             ? "系统" : auditService.operatorName(item.getOperatorId()),
@@ -524,6 +528,11 @@ public class CouponService {
         List<CouponExcelRow> rows = new ArrayList<>(all.size());
         for (UserCoupon item : all) {
             User user = users.get(item.getUserId());
+            // 单号取法与「我的优惠券」一致：used 优先、为空退回 lock。
+            // 导出也判空：orderNosOf 在「这批券一张都没用过」时返回 Map.of()，
+            // 而不可变 Map 的 get(null) 直接 NPE —— 触发条件是券刚发下去还没人下单，
+            // 也就是商家第一次点「导出」的那一下
+            String orderNo = orderNoOf(item, orderNos);
             rows.add(new CouponExcelRow(
                     coupon.getName(),
                     user == null ? "" : user.getNickName(),
@@ -532,7 +541,7 @@ public class CouponService {
                     item.getReceivedAt() == null ? "" : item.getReceivedAt().toString(),
                     item.getExpireAt() == null ? "" : item.getExpireAt().toString(),
                     item.getUsedAt() == null ? "" : item.getUsedAt().toString(),
-                    orderNos.getOrDefault(item.getUsedOrderId(), ""),
+                    orderNo == null ? "" : orderNo,
                     item.getBatchNo() == null ? "" : item.getBatchNo()));
         }
 
@@ -593,8 +602,7 @@ public class CouponService {
             // get(null) 直接 NPE —— 「我一张券都没用过」这种最常见的状态会让页面 500。
             // 「使用中」的券挂在 lock_order_id 上（核销前 used_order_id 是空的），
             // 所以取号要 two-step：used 优先，为空退回 lock。
-            Long orderId = item.getUsedOrderId() != null ? item.getUsedOrderId() : item.getLockOrderId();
-            String orderNo = orderId == null ? null : orderNos.get(orderId);
+            String orderNo = orderNoOf(item, orderNos);
             MyCouponRow row = toMyRow(item, coupon, orderNo, now);
             if (CouponState.USED.equals(item.getStatus())) {
                 used.add(row);
@@ -1082,6 +1090,23 @@ public class CouponService {
             map.put(user.getId(), user);
         }
         return map;
+    }
+
+    /**
+     * 一张券对应的订单号：**used 优先、为空退回 lock**。
+     *
+     * <p>核销前 {@code used_order_id} 是空的（锁券写的是 {@code lock_order_id}），
+     * 所以「使用中」的券只能从 lock 取号；反过来 {@code USED} 时两列都有值，
+     * 直接取 lock 会显示成上一单。这条规则只写在这里一处 ——
+     * 我的优惠券、核销明细、Excel 导出共用，两处各写一遍迟早有一处漏掉某一种状态。
+     *
+     * @return 查不到（订单被删 / 没单号）时为 null，调用方自行决定显示成空串还是「—」
+     */
+    private static String orderNoOf(UserCoupon item, Map<Long, String> orderNos) {
+        Long orderId = item.getUsedOrderId() != null ? item.getUsedOrderId() : item.getLockOrderId();
+        // 判空是必须的：orderNos 在「这批券一张都没用过」时是 Map.of()，不可变 Map 的
+        // get(null) 直接抛 NPE —— 「一张券都没用过」正是最常见的状态
+        return orderId == null ? null : orderNos.get(orderId);
     }
 
     private Map<Long, String> orderNosOf(List<UserCoupon> rows) {
