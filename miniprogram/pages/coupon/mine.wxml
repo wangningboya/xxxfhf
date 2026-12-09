@@ -30,8 +30,8 @@
       <view class="coupon-foot">
         <text class="coupon-expire" wx:if="{{item.orderText}}">{{item.orderText}}</text>
         <text class="coupon-expire" wx:elif="{{item.effectText}}">{{item.effectText}}</text>
-        <text class="coupon-expire" wx:else>{{item.usedAt ? '使用于 ' + item.usedAt.slice(0, 10) : '有效期至 ' + item.expireText}}</text>
-        <text class="coupon-hint" wx:if="{{item.hintText}}">{{item.hintText}}</text>
+        <text class="coupon-expire" wx:else>{{item.usedAt ? '使用于 ' + item.usedAt.slice(0, 10) : item.expireText}}</text>
+        <text class="coupon-hint {{item.hintUrgent ? 'coupon-hint-urgent' : ''}}" wx:if="{{item.hintText}}">{{item.hintText}}</text>
       </view>
     </view>
   </view>

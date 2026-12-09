@@ -198,6 +198,79 @@ page {
   font-size: 22rpx;
 }
 
+/* ---------- 券入口条（v3.104 / F-D12）：票券造型，有可用券才渲染 ---------- */
+
+.coupon-bar {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  background: #ffffff;
+  border: 2rpx dashed #ff9f1c;
+  border-radius: 16rpx;
+  padding: 20rpx 24rpx;
+  margin-bottom: 24rpx;
+  position: relative;
+}
+
+/* 左右两个半圆缺口：与页面背景同色的圆压在虚线边框上，做出「撕票口」的样子 */
+.coupon-bar::before,
+.coupon-bar::after {
+  content: '';
+  position: absolute;
+  width: 24rpx;
+  height: 24rpx;
+  border-radius: 50%;
+  background: #f5f6f8;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.coupon-bar::before {
+  left: -12rpx;
+}
+
+.coupon-bar::after {
+  right: -12rpx;
+}
+
+.coupon-chip {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 12rpx;
+  background: #fff3e0;
+  color: #ff7a3d;
+  font-size: 26rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.coupon-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.coupon-main {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.coupon-sub {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #8a8a8a;
+}
+
+.coupon-go {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #ff7a3d;
+  flex: none;
+}
+
 /* ---------- 明日菜单预览 ---------- */
 
 .menu-preview {

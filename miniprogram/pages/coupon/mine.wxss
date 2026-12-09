@@ -145,7 +145,13 @@ page {
 
 .coupon-hint {
   font-size: 22rpx;
-  color: #d93a3a;
+  /* 警示橙而不是错误红：这句是「催你下单」的行动信号，不是「出错了」（2.7.10 第 5 条） */
+  color: #d97600;
+}
+
+/* 剩余 < 30 分钟：只有加粗，不换色 —— 换一种颜色会让「还剩多久」读起来像两个等级 */
+.coupon-hint-urgent {
+  font-weight: 600;
 }
 
 .coupon-tip {

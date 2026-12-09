@@ -8,6 +8,7 @@ import com.xxxfhf.meal.coupon.domain.Coupon;
 import com.xxxfhf.meal.coupon.domain.CouponState;
 import com.xxxfhf.meal.coupon.domain.CouponStatus;
 import com.xxxfhf.meal.coupon.domain.DeductionMode;
+import com.xxxfhf.meal.coupon.domain.DurationUnit;
 import com.xxxfhf.meal.coupon.domain.GrantType;
 import com.xxxfhf.meal.coupon.domain.ScopeType;
 import com.xxxfhf.meal.coupon.domain.UserCoupon;
@@ -119,7 +120,8 @@ class CouponServiceGrantTest {
         coupon.setIssuedQty(0);
         coupon.setPerUserLimit(perUserLimit);
         coupon.setValidType(ValidType.RELATIVE);
-        coupon.setValidDays(7);
+        coupon.setDurationValue(7);
+        coupon.setDurationUnit(DurationUnit.DAY);
         coupon.setGrantType(GrantType.MANUAL);
         coupon.setStatus(status);
         return coupon;
@@ -300,10 +302,10 @@ class CouponServiceGrantTest {
     }
 
     @Test
-    @DisplayName("延迟生效券落库：start_at 与 expire_at 都写死，两者相差正好 N 天")
+    @DisplayName("延迟生效券落库：start_at 落在领取日后第 D 天的 00:00，expire_at 是生效后第 N 天的 23:59:59")
     void grantWritesStartAndExpireForDelayedCoupon() {
         Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
-        coupon.setValidDays(5);
+        coupon.setDurationValue(5);
         coupon.setDelayDays(2);
         givenCoupon(coupon);
         givenUser(11L, AuditStatus.APPROVED);
@@ -311,48 +313,155 @@ class CouponServiceGrantTest {
         service.grant(5L, 7L, List.of(11L), "B1");
 
         UserCoupon item = captureInserted(1).get(0);
-        assertThat(item.getStartAt()).isEqualTo(item.getReceivedAt().plusDays(2));
-        assertThat(item.getExpireAt()).isEqualTo(item.getStartAt().plusDays(5));
+        // 起点归零，不带领取时刻的时分秒 —— 卡片只写日期，判定就必须按日期
+        assertThat(item.getStartAt())
+                .isEqualTo(item.getReceivedAt().toLocalDate().plusDays(2).atStartOfDay());
+        // 终点 = 起点 + 5 天 - 1 秒，正好 5 个自然日
+        assertThat(item.getExpireAt()).isEqualTo(item.getStartAt().plusDays(5).minusSeconds(1));
         // 终点不能是「领取 + 5」：那会让用户少 2 天，而账面上看不出任何异常
         assertThat(item.getExpireAt()).isNotEqualTo(item.getReceivedAt().plusDays(5));
     }
 
     @Test
-    @DisplayName("相对期券（不延迟）：生效 = 领取时刻，到期 = 领取时刻 + N 天（不按自然日切）")
-    void relativeCouponExpireIsDurationBased() {
+    @DisplayName("相对期券（不延迟）：生效 = 领取当天 00:00，到期 = 第 N 天的 23:59:59")
+    void relativeCouponExpireIsEndOfDay() {
         Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        // 23:00 领的券：起点仍是**当天** 00:00，不是 23:00 —— 否则卡片写「今天生效」
+        // 而用户在 22:00 下单会被拦，就是这次修的那个问题
         LocalDateTime received = LocalDateTime.of(2026, 12, 1, 23, 0);
 
-        assertThat(service.startAtOf(coupon, received)).isEqualTo(received);
+        assertThat(service.startAtOf(coupon, received))
+                .isEqualTo(LocalDateTime.of(2026, 12, 1, 0, 0));
         assertThat(service.expireAtOf(coupon, received))
-                .isEqualTo(received.plusDays(7));
+                .isEqualTo(LocalDateTime.of(2026, 12, 7, 23, 59, 59));
     }
 
     @Test
-    @DisplayName("延迟生效：生效 = 领取 + D 天，到期 = **生效** + N 天（延迟不吃可用时长）")
+    @DisplayName("延迟生效：生效 = 领取日 + D 天的 00:00，到期 = 生效后第 N 天的 23:59:59（延迟不吃可用时长）")
     void delayedCouponKeepsFullDuration() {
         Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
-        coupon.setValidDays(5);
+        coupon.setDurationValue(5);
         coupon.setDelayDays(2);
         LocalDateTime received = LocalDateTime.of(2026, 12, 8, 14, 0);
 
         assertThat(service.startAtOf(coupon, received))
-                .isEqualTo(LocalDateTime.of(2026, 12, 10, 14, 0));
+                .isEqualTo(LocalDateTime.of(2026, 12, 10, 0, 0));
         // 若写成「领取 + N」，这里会是 12-13，用户只拿到 3 天
+        // 12-10 到 12-14 是 5 个自然日，终点是 12-14 23:59:59
         assertThat(service.expireAtOf(coupon, received))
-                .isEqualTo(LocalDateTime.of(2026, 12, 15, 14, 0));
+                .isEqualTo(LocalDateTime.of(2026, 12, 14, 23, 59, 59));
     }
 
     @Test
-    @DisplayName("固定期券的到期时刻 = 结束日当天 23:59:59，几点领都一样")
+    @DisplayName("边界：N = 1 时只有落地那一个自然日，终点是当天 23:59:59、不是次日 00:00")
+    void singleDayCouponEndsSameDay() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setDurationValue(1);
+        coupon.setDelayDays(0);
+        LocalDateTime received = LocalDateTime.of(2026, 12, 8, 20, 43);
+
+        assertThat(service.startAtOf(coupon, received))
+                .isEqualTo(LocalDateTime.of(2026, 12, 8, 0, 0));
+        // start + 1 天 = 12-09 00:00，减 1 秒才是 12-08 23:59:59。
+        // 少了这个 minusSeconds，用户会白得一个零点的「一天」—— 而这一秒在库里看得见、界面上看不见
+        assertThat(service.expireAtOf(coupon, received))
+                .isEqualTo(LocalDateTime.of(2026, 12, 8, 23, 59, 59));
+    }
+
+    @Test
+    @DisplayName("边界：跨年发放，D = 1 时生效落在次年 01-01 00:00")
+    void delayedCouponCrossesYear() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setDurationValue(3);
+        coupon.setDelayDays(1);
+
+        assertThat(service.startAtOf(coupon, LocalDateTime.of(2026, 12, 31, 22, 0)))
+                .isEqualTo(LocalDateTime.of(2027, 1, 1, 0, 0));
+        assertThat(service.expireAtOf(coupon, LocalDateTime.of(2026, 12, 31, 22, 0)))
+                .isEqualTo(LocalDateTime.of(2027, 1, 3, 23, 59, 59));
+    }
+
+    @Test
+    @DisplayName("固定期券的到期时刻原样落 valid_end，几点领都一样")
     void fixedCouponExpireIsEndOfDay() {
         Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
         coupon.setValidType(ValidType.FIXED);
-        coupon.setValidStart(LocalDate.of(2026, 12, 1));
-        coupon.setValidEnd(LocalDate.of(2026, 12, 12));
+        coupon.setValidStart(LocalDateTime.of(2026, 12, 1, 0, 0, 0));
+        coupon.setValidEnd(LocalDateTime.of(2026, 12, 12, 23, 59, 59));
 
         assertThat(service.expireAtOf(coupon, LocalDateTime.of(2026, 12, 5, 9, 0)))
                 .isEqualTo(LocalDateTime.of(2026, 12, 12, 23, 59, 59));
+    }
+
+    /* ==================== 小时制（v3.110） ==================== */
+
+    /**
+     * 这一条是整个 v3.110 的**缺陷回归**：旧实现让 {@code HOUR} 也走
+     * {@code atStartOfDay()}，于是下午领的「2 小时券」起点被抹成当天 00:00、
+     * 终点成了当天 02:00 —— 发出来就已经过期。
+     *
+     * <p>断言 {@code start_at} 不是 00:00 是关键：只断言 {@code expire_at} 也能过，
+     * 但「起点归零」这个根因就没被钉住，下次有人统一两条分支又会悄悄回来。
+     */
+    @Test
+    @DisplayName("小时制：起点保留领取时刻到秒，终点 +N 小时，都不做自然日归零")
+    void hourlyCouponKeepsReceiveTime() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setDurationUnit(DurationUnit.HOUR);
+        coupon.setDurationValue(2);
+        coupon.setDelayDays(0);
+        LocalDateTime received = LocalDateTime.of(2026, 12, 9, 15, 0, 0);
+
+        assertThat(service.startAtOf(coupon, received))
+                .isEqualTo(LocalDateTime.of(2026, 12, 9, 15, 0, 0));
+        assertThat(service.expireAtOf(coupon, received))
+                .isEqualTo(LocalDateTime.of(2026, 12, 9, 17, 0, 0));
+        // 反面：当天 02:00 是「起点归零」那个 bug 的产物，绝不能出现
+        assertThat(service.expireAtOf(coupon, received))
+                .isNotEqualTo(LocalDateTime.of(2026, 12, 9, 2, 0, 0));
+        // 反面：小时制不减 1 秒，否则「2 小时」变 1:59:59
+        assertThat(service.expireAtOf(coupon, received))
+                .isNotEqualTo(LocalDateTime.of(2026, 12, 9, 16, 59, 59));
+    }
+
+    @Test
+    @DisplayName("小时制 + 延迟：起点 = 领取时刻 + D 天，仍保留时分秒")
+    void hourlyCouponWithDelay() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setDurationUnit(DurationUnit.HOUR);
+        coupon.setDurationValue(2);
+        coupon.setDelayDays(1);
+        LocalDateTime received = LocalDateTime.of(2026, 12, 8, 15, 0, 0);
+
+        assertThat(service.startAtOf(coupon, received))
+                .isEqualTo(LocalDateTime.of(2026, 12, 9, 15, 0, 0));
+        assertThat(service.expireAtOf(coupon, received))
+                .isEqualTo(LocalDateTime.of(2026, 12, 9, 17, 0, 0));
+    }
+
+    @Test
+    @DisplayName("小时制：跨天不是「今天」，23:00 领 2 小时 → 次日 01:00 到期")
+    void hourlyCouponCrossesMidnight() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setDurationUnit(DurationUnit.HOUR);
+        coupon.setDurationValue(2);
+        coupon.setDelayDays(0);
+
+        assertThat(service.expireAtOf(coupon, LocalDateTime.of(2026, 12, 9, 23, 0, 0)))
+                .isEqualTo(LocalDateTime.of(2026, 12, 10, 1, 0, 0));
+    }
+
+    @Test
+    @DisplayName("小时制：领取时刻带纳秒要截到秒，否则内存值与库值差几百毫秒")
+    void hourlyCouponTruncatesNanos() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setDurationUnit(DurationUnit.HOUR);
+        coupon.setDurationValue(2);
+
+        LocalDateTime start = service.startAtOf(coupon,
+                LocalDateTime.of(2026, 12, 9, 15, 0, 0, 123_456_789));
+        assertThat(start).isEqualTo(LocalDateTime.of(2026, 12, 9, 15, 0, 0));
+        assertThat(start.getNano()).isZero();
     }
 
     /* ==================== 发券通知 ==================== */
@@ -432,7 +541,7 @@ class CouponServiceGrantTest {
     @DisplayName("延迟生效的券：正文写「X 起可用」，否则用户当天收到就去下单、被拦在门外")
     void delayedCouponMessageSaysNotYetAvailable() {
         Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
-        coupon.setValidDays(5);
+        coupon.setDurationValue(5);
         coupon.setDelayDays(2);
         givenCoupon(coupon);
         givenUser(11L, AuditStatus.APPROVED);
@@ -461,6 +570,27 @@ class CouponServiceGrantTest {
         verify(messageService).recordToUser(eq(11L), eq(NoticeType.COUPON_GRANTED),
                 anyString(), content.capture());
         assertThat(content.getValue()).contains(" 至 ").contains(" 可用").doesNotContain("起可用");
+    }
+
+    @Test
+    @DisplayName("小时券的正文必须带时分：只写「12-09 至 12-09 可用」，读者会当成全天可用")
+    void hourlyCouponMessageKeepsTimeOfDay() {
+        Coupon coupon = coupon(CouponStatus.ACTIVE, 0, 1);
+        coupon.setDurationValue(2);
+        coupon.setDurationUnit(DurationUnit.HOUR);
+        givenCoupon(coupon);
+        givenUser(11L, AuditStatus.APPROVED);
+
+        service.grant(5L, 7L, List.of(11L), "B1");
+
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(messageService).recordToUser(eq(11L), eq(NoticeType.COUPON_GRANTED),
+                anyString(), content.capture());
+        // 「MM-dd HH:mm 至 MM-dd HH:mm 可用」：起点是领取那一刻、终点是 +2 小时，
+        // 两个时刻都不是 00:00 / 23:59:59，所以两头都要露到分。
+        // 断言用正则而不是具体值：这里的时间来自真实时钟，钉死某个数只会变成一条时间炸弹
+        assertThat(content.getValue())
+                .containsPattern("\\d{2}-\\d{2} \\d{2}:\\d{2} 至 \\d{2}-\\d{2} \\d{2}:\\d{2}");
     }
 
     /* ==================== 撤回 ==================== */
@@ -590,12 +720,12 @@ class CouponServiceGrantTest {
     }
 
     @Test
-    @DisplayName("固定有效期结束日已过：发出去就是过期的，直接拒")
+    @DisplayName("固定有效期结束时刻已过：发出去就是过期的，直接拒")
     void fixedValidityInPastRejected() {
         CouponService.SaveCommand cmd = new CouponService.SaveCommand("过期券",
                 DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
-                0, 0, ValidType.FIXED, LocalDate.now().minusDays(10),
-                LocalDate.now().minusDays(1), null, GrantType.MANUAL, null);
+                0, 0, ValidType.FIXED, LocalDateTime.now().minusDays(10),
+                LocalDateTime.now().minusDays(1), null, GrantType.MANUAL, null);
 
         assertThatThrownBy(() -> service.create(1L, cmd))
                 .isInstanceOf(BizException.class)
@@ -625,7 +755,7 @@ class CouponServiceGrantTest {
     void fixedCouponClearsDelay() {
         CouponService.SaveCommand cmd = new CouponService.SaveCommand("春节券",
                 DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
-                0, 0, ValidType.FIXED, LocalDate.now(), LocalDate.now().plusDays(10), null,
+                0, 0, ValidType.FIXED, LocalDateTime.now(), LocalDateTime.now().plusDays(10), null,
                 3, GrantType.MANUAL, null);
 
         CouponService.CouponView view = service.create(1L, cmd);
@@ -732,52 +862,109 @@ class CouponServiceGrantTest {
     }
 
     @Test
-    @DisplayName("结束日期就是今天：合法（当天 23:59:59 才到期），只有早于今天才算过去")
+    @DisplayName("结束时刻是今天的 23:59:59：合法，只有早于当前时刻才算过去")
     void validEndTodayIsLegal() {
+        LocalDateTime end = LocalDate.now().atTime(23, 59, 59);
         CouponService.SaveCommand cmd = new CouponService.SaveCommand("今天到期券",
                 DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
-                0, 0, ValidType.FIXED, LocalDate.now().minusDays(3), LocalDate.now(), null,
+                0, 0, ValidType.FIXED, LocalDate.now().minusDays(3).atStartOfDay(), end, null,
                 0, GrantType.MANUAL, null);
 
         CouponService.CouponView view = service.create(1L, cmd);
 
-        assertThat(view.validEnd()).isEqualTo(LocalDate.now());
+        assertThat(view.validEnd()).isEqualTo(end);
     }
 
     @Test
-    @DisplayName("单日券：开始日与结束日同一天，合法")
+    @DisplayName("单日券：同一天的 00:00:00 ~ 23:59:59，合法")
     void singleDayCouponIsLegal() {
+        LocalDateTime start = LocalDate.now().atStartOfDay();
+        LocalDateTime end = LocalDate.now().atTime(23, 59, 59);
         CouponService.SaveCommand cmd = new CouponService.SaveCommand("单日券",
                 DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
-                0, 0, ValidType.FIXED, LocalDate.now(), LocalDate.now(), null,
+                0, 0, ValidType.FIXED, start, end, null,
                 0, GrantType.MANUAL, null);
 
-        assertThat(service.create(1L, cmd).validEnd()).isEqualTo(LocalDate.now());
+        assertThat(service.create(1L, cmd).validEnd()).isEqualTo(end);
     }
 
     @Test
-    @DisplayName("结束日早于开始日：拒，别存一张永远用不了的券")
+    @DisplayName("结束时刻早于开始时刻：拒，别存一张永远用不了的券")
     void startAfterEndRejected() {
         CouponService.SaveCommand cmd = new CouponService.SaveCommand("反着填",
                 DeductionMode.AMOUNT, 0, 300, null, null, ScopeType.ALL, null,
-                0, 0, ValidType.FIXED, LocalDate.now().plusDays(5), LocalDate.now().plusDays(2),
+                0, 0, ValidType.FIXED, LocalDateTime.now().plusDays(5), LocalDateTime.now().plusDays(2),
                 null, 0, GrantType.MANUAL, null);
 
         assertThatThrownBy(() -> service.create(1L, cmd))
                 .isInstanceOf(BizException.class)
-                .hasMessageContaining("不能早于");
+                .hasMessageContaining("晚于");
+    }
+
+    @Test
+    @DisplayName("编辑时把结束时刻改到过去：拒（之后发的券会立刻过期）")
+    void editingEndIntoPastRejected() {
+        Coupon existing = coupon(CouponStatus.ACTIVE, 100, 1);
+        existing.setValidType(ValidType.FIXED);
+        existing.setValidStart(LocalDateTime.now().plusDays(1));
+        existing.setValidEnd(LocalDateTime.now().plusDays(10));
+        when(couponMapper.selectById(7L)).thenReturn(existing);
+
+        CouponService.SaveCommand cmd = new CouponService.SaveCommand("改成昨天",
+                DeductionMode.AMOUNT, 2000, 300, null, null, ScopeType.ALL, null,
+                100, 1, ValidType.FIXED, LocalDateTime.now().minusDays(5),
+                LocalDateTime.now().minusDays(1), null, 0, GrantType.MANUAL, null);
+
+        assertThatThrownBy(() -> service.update(1L, 7L, cmd))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已经过去");
     }
 
     @Test
     @DisplayName("有效天数边界：1 与 365 放行，0 与 366 拒")
     void validDaysBoundary() {
-        assertThat(service.create(1L, relativeCmd(1)).validDays()).isEqualTo(1);
-        assertThat(service.create(1L, relativeCmd(365)).validDays()).isEqualTo(365);
+        assertThat(service.create(1L, relativeCmd(1)).durationValue()).isEqualTo(1);
+        assertThat(service.create(1L, relativeCmd(365)).durationValue()).isEqualTo(365);
 
         assertThatThrownBy(() -> service.create(1L, relativeCmd(0)))
                 .isInstanceOf(BizException.class).hasMessageContaining("1~365");
         assertThatThrownBy(() -> service.create(1L, relativeCmd(366)))
                 .isInstanceOf(BizException.class).hasMessageContaining("1~365");
+    }
+
+    @Test
+    @DisplayName("有效小时数边界：1~168 放行，0 与 169 拒（上限比按天小，防手滑填 720）")
+    void durationHoursBoundary() {
+        assertThat(service.create(1L, hourCmd(1)).durationValue()).isEqualTo(1);
+        assertThat(service.create(1L, hourCmd(168)).durationValue()).isEqualTo(168);
+
+        assertThatThrownBy(() -> service.create(1L, hourCmd(0)))
+                .isInstanceOf(BizException.class).hasMessageContaining("1~168");
+        assertThatThrownBy(() -> service.create(1L, hourCmd(169)))
+                .isInstanceOf(BizException.class).hasMessageContaining("1~168");
+    }
+
+    @Test
+    @DisplayName("小时制的上限不套用在按天上：按天仍可到 365")
+    void hourLimitDoesNotLeakIntoDay() {
+        assertThat(service.create(1L, relativeCmd(200)).durationValue()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("单位不传按天：老调用方只知道「天」，数字不能被当成小时")
+    void missingUnitMeansDay() {
+        CouponService.CouponView view = service.create(1L, amountCmd());
+
+        assertThat(view.durationUnit()).isEqualTo(DurationUnit.DAY);
+        assertThat(view.validRangeText()).isEqualTo("领取后 7 天内有效");
+    }
+
+    @Test
+    @DisplayName("小时制的有效期文案写「小时」，不能一律写「天」")
+    void hourRangeTextSaysHours() {
+        CouponService.CouponView view = service.create(1L, hourCmd(2));
+
+        assertThat(view.validRangeText()).isEqualTo("领取后 2 小时内有效");
     }
 
     @Test
@@ -802,7 +989,7 @@ class CouponServiceGrantTest {
 
         assertThatThrownBy(() -> service.changeStatus(1L, 7L, "ACTIVE"))
                 .isInstanceOf(BizException.class)
-                .hasMessageContaining("必须填起止日期");
+                .hasMessageContaining("必须填起止时刻");
     }
 
     @Test
@@ -844,6 +1031,13 @@ class CouponServiceGrantTest {
         return new CouponService.SaveCommand("天数券", DeductionMode.AMOUNT, 0, 300,
                 null, null, ScopeType.ALL, null, 0, 0, ValidType.RELATIVE,
                 null, null, validDays, 0, GrantType.MANUAL, null);
+    }
+
+    /** 小时制：18 参主构造器（显式给 unit） */
+    private CouponService.SaveCommand hourCmd(int hours) {
+        return new CouponService.SaveCommand("小时券", DeductionMode.AMOUNT, 0, 300,
+                null, null, ScopeType.ALL, null, 0, 0, ValidType.RELATIVE,
+                null, null, hours, DurationUnit.HOUR, 0, GrantType.MANUAL, null);
     }
 
     /** 供上面那个用例传哨兵值；与实现里同一个常量 */

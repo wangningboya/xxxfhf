@@ -133,27 +133,50 @@
                    bindinput="onFormInput" placeholder="0 = 领取即生效" placeholder-class="ph" />
           </view>
           <view class="form-row">
-            <view class="form-label">生效后有效天数</view>
-            <input class="form-input" type="number" value="{{form.validDays}}" data-field="validDays"
-                   bindinput="onFormInput" placeholder="1~365" placeholder-class="ph" />
+            <view class="form-label">有效时长</view>
+            <view class="form-time">
+              <view class="chips">
+                <view wx:for="{{durationUnits}}" wx:key="key"
+                      class="chip {{form.durationUnit === item.key ? 'chip-active' : ''}}"
+                      data-key="{{item.key}}" bindtap="onPickUnit">{{item.label}}</view>
+              </view>
+              <input class="form-input form-time-input" type="number" value="{{form.durationValue}}"
+                     data-field="durationValue" bindinput="onFormInput"
+                     placeholder="{{form.durationUnit === 'HOUR' ? '1~168' : '1~365'}}" placeholder-class="ph" />
+            </view>
           </view>
           <view class="form-tip">
-            到期 = 生效时刻 + N×24 小时。延迟天数按 24 小时算，且不占有效天数 ——
-            填「2 天生效、5 天有效」就是完整可用 5 天。
+            按天：生效日 = 领取日 + D 天的零点，到期 = 生效后第 N 天的 23:59:59，延迟不占时长。
+            按小时：从领到那一刻起算 N 小时（延迟仍按天），适合「领了 2 小时内用掉」。
           </view>
+          <view class="form-preview" wx:if="{{form.previewEnd}}">按当前设置，到期时间约为 {{form.previewEnd}}</view>
         </block>
         <block wx:else>
           <view class="form-row">
-            <view class="form-label">开始日期</view>
-            <picker mode="date" value="{{form.validStart}}" data-field="validStart" bindchange="onPickDate">
-              <view class="form-picker">{{form.validStart || '选择日期'}}</view>
-            </picker>
+            <view class="form-label">开始</view>
+            <view class="form-time">
+              <picker mode="date" value="{{form.validStart}}" data-field="validStart" bindchange="onPickDate">
+                <view class="form-picker">{{form.validStart || '选择日期'}}</view>
+              </picker>
+              <picker mode="time" value="{{form.validStartTime}}" data-field="validStartTime" bindchange="onPickTime">
+                <view class="form-picker">{{form.validStartTime}}</view>
+              </picker>
+            </view>
           </view>
           <view class="form-row">
-            <view class="form-label">结束日期</view>
-            <picker mode="date" value="{{form.validEnd}}" data-field="validEnd" bindchange="onPickDate">
-              <view class="form-picker">{{form.validEnd || '选择日期'}}</view>
-            </picker>
+            <view class="form-label">结束</view>
+            <view class="form-time">
+              <picker mode="date" value="{{form.validEnd}}" data-field="validEnd" bindchange="onPickDate">
+                <view class="form-picker">{{form.validEnd || '选择日期'}}</view>
+              </picker>
+              <picker mode="time" value="{{form.validEndTime}}" data-field="validEndTime" bindchange="onPickTime">
+                <view class="form-picker">{{form.validEndTime}}</view>
+              </picker>
+            </view>
+          </view>
+          <view class="form-tip">
+            时刻已预填：开始 00:00、结束 23:59（保存为 00:00:00 / 23:59:59）。结束改成 15:00
+            就是那天下午三点截止 —— 想提前收场请用「停发」，不要把它改到过去。
           </view>
         </block>
 

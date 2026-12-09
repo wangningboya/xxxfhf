@@ -1,5 +1,5 @@
 const { request } = require('../../utils/request');
-const { couponExpireHint } = require('../../utils/format');
+const { couponExpireHint, couponExpireUrgent, couponExpireText, couponStartText } = require('../../utils/format');
 
 /**
  * 我的优惠券（F-L08 / 优惠券需求 6.2）。
@@ -60,11 +60,15 @@ function decorate(rows, tab) {
       orderText: locked && row.orderNo ? '订单 ' + row.orderNo : '',
       hintText: locked
         ? '取消或超时自动退回'
-        : (tab === 'UNUSED' && !notYet
-          ? couponExpireHint(row.expireAt)
-          : ''),
-      effectText: notYet && row.startAt ? String(row.startAt).slice(0, 10) + ' 生效' : '',
-      expireText: row.expireAt ? String(row.expireAt).slice(0, 10) : '',
+        : (tab === 'UNUSED' && !notYet ? couponExpireHint(row.expireAt) : ''),
+      // 剩余 < 30 分钟加粗（2.7.10 第 5 条）：判据与文案同源，别在 wxml 里再算一次
+      hintUrgent: !locked && tab === 'UNUSED' && !notYet
+        ? couponExpireUrgent(row.expireAt)
+        : false,
+      // 起点与终点都走「精度跟随数据」：固定期券的起点可以是 15:00:00，
+      // 截到日期就成了「说某天生效、其实那天下午才生效」（v3.105 那个 bug 的同款）
+      effectText: notYet && row.startAt ? couponStartText(row.startAt) : '',
+      expireText: row.expireAt ? couponExpireText(row.expireAt) : '',
     };
   });
 }

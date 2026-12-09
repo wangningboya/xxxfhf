@@ -68,29 +68,28 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
     int markUsedByOrder(@Param("orderId") Long orderId, @Param("now") LocalDateTime now);
 
     /**
-     * 退回：{@code LOCKED → UNUSED}，并写新的生效与到期时刻。
+     * 退回：{@code LOCKED → UNUSED}，**两个时刻一个字节都不动**（v3.107）。
      *
-     * <p>{@code start_at} / {@code expire_at} 由调用方按「顺延被锁定时长」算好传进来 ——
-     * 相对期券 {@code 原值 + (释放时刻 − locked_at)}，**两列一起推**；固定期券原样不动。
-     * <b>不能在这里写 SQL 算</b>：顺延公式一旦有两份实现，正是「反复取消让券永久续命」的入口。
-     * <b>也不能只推 {@code expire_at}</b>：可用窗口 = expire − start，只推终点等于每取消一次
-     * 就白赚一段可用时间，那是续命的另一种写法。
+     * <p>曾经按「顺延被锁定时长」写过 —— 两列一起推、保窗口恒定，逻辑自洽，但**业内没有一家这么做**
+     * （微信小店官方「不因退回而延长」、饿了么/美团「已过期不返还」、微信支付代金券「有效期内才退」）。
+     * 效果是每取消一次白赚一段时间，反复下单-取消就是给一张券无限续命。
+     *
+     * <p>所以本 SQL 只改状态与占用信息。**过期判断在调用方做**（{@code CouponSettleService.release}）：
+     * 已过到期时刻的券不该退回成 {@code UNUSED} —— 用户会在「未使用」里看到一张点不了的券，
+     * 直到下一轮过期任务把它挪走。
      *
      * <p>逐张更新而不是按 {@code lock_order_id} 批量：一张订单只该锁一张券，
-     * 但真出现两行（数据异常）时，批量更新会把没算顺延的那张一起改掉。
+     * 但真出现两行（数据异常）时，批量更新会把不该动的也一起改掉。
      */
     @Update("""
             UPDATE user_coupon
                SET status = 'UNUSED', lock_order_id = NULL, locked_at = NULL,
-                   start_at = #{newStartAt}, expire_at = #{newExpireAt},
                    released_count = released_count + 1
              WHERE id = #{itemId}
                AND lock_order_id = #{orderId}
                AND status = 'LOCKED'
             """)
-    int releaseItem(@Param("itemId") Long itemId, @Param("orderId") Long orderId,
-                    @Param("newStartAt") LocalDateTime newStartAt,
-                    @Param("newExpireAt") LocalDateTime newExpireAt);
+    int releaseItem(@Param("itemId") Long itemId, @Param("orderId") Long orderId);
 
     /**
      * 退回即过期：固定期券在订单取消/拒单时活动已结束。
@@ -143,23 +142,49 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
                      @Param("reason") String reason);
 
     /**
-     * 过期任务：{@code UNUSED} 且已过到期时刻 → {@code EXPIRED}。
+     * 过期任务第 1 步：分批查出「未使用且已到到期时刻」的券（v3.110 起先查后更）。
      *
-     * <p>条件更新，重复执行无副作用（第二次扫到 0 行）。**不碰 LOCKED**：
-     * 使用中的券到期了也不能改状态 —— 它正被一张订单占着，那张单完成后要记「已使用」，
-     * 中途把它改成过期，订单完成时就没有券可核销了。
+     * <p><b>按 id 游标分页，不用 {@code LIMIT offset}</b>：任务是边跑边改状态的，
+     * 第一页的券被改成 {@code EXPIRED} 之后 {@code offset} 会整体前移 —— 第 2 页会跳过
+     * 同样多的券，扫到最后总有几张留在「未使用」里直到下一轮。
+     * 用 {@code id > lastId} 则改不改状态都不影响下一页的起点。
      *
-     * @param limit 单次最多处理多少行，避免一次锁住大量行
-     * @return 影响行数
+     * <p>{@code expire_at <= now}（不是 {@code <}）：到点即过期，与前端
+     * {@code couponExpireHint()} 的 {@code ms <= 0} 保持同一个边界。
+     * 差这一秒会让「任务标了过期、前端还显示可用」同时成立。
+     *
+     * @param lastId 上一页最大 id，首页传 0
+     * @param limit  本页最多几行
+     */
+    @Select("""
+            SELECT id, coupon_id, user_id, expire_at
+              FROM user_coupon
+             WHERE status = 'UNUSED'
+               AND expire_at <= #{now}
+               AND id > #{lastId}
+             ORDER BY id
+             LIMIT #{limit}
+            """)
+    List<UserCoupon> selectDue(@Param("lastId") long lastId, @Param("limit") int limit,
+                               @Param("now") LocalDateTime now);
+
+    /**
+     * 过期任务第 2 步：单张条件更新，{@code UNUSED → EXPIRED}。
+     *
+     * <p>为什么逐条更、不批量更：**影响行数就是「我抢到了这张」的唯一凭据**。
+     * 定时任务多实例、手工重跑、上次跑到一半中断，都会让同一张券被扫到两次；
+     * 条件更新返回 0 说明别人已经改过，此时再发消息就是「券早过期了，消息又来一遍」。
+     *
+     * <p>条件里没有 {@code expire_at}：第 1 步已经按它筛过，这里只需要防「状态被别人改过」。
+     * 加上的话，一条 SQL 里两个时间条件容易在跑批过程中漂移。
      */
     @Update("""
             UPDATE user_coupon
                SET status = 'EXPIRED'
-             WHERE status = 'UNUSED'
-               AND expire_at < #{now}
-             LIMIT #{limit}
+             WHERE id = #{itemId}
+               AND status = 'UNUSED'
             """)
-    int expireOverdue(@Param("now") LocalDateTime now, @Param("limit") int limit);
+    int expireItemAuto(@Param("itemId") Long itemId);
 
     /**
      * 撤回后归还总量额度：撤回的券不该继续占着发行总量，

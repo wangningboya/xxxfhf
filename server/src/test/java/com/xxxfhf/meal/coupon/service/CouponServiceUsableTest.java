@@ -243,7 +243,9 @@ class CouponServiceUsableTest {
         // 未生效的那张卡片要能拿到「哪天生效」，且不提示临期
         CouponService.MyCouponRow row = view.unused().stream()
                 .filter(r -> !r.effective()).findFirst().orElseThrow();
-        assertThat(row.effectiveHint()).endsWith("生效");
+        // 起点带 10:00，不是零点，所以露到分 —— HOUR 券配了 delay_days 就是这个形状。
+        // 写成「12-10 生效」的话，用户 12-10 一早就看到一张下不了单的券
+        assertThat(row.effectiveHint()).isEqualTo("12-10 10:00 生效");
         // 「还有几天 / 是不是今天」不由服务端算（v3.100）：只保证到期时刻原样带出去，
         // 措辞与天数都在小程序 `utils/format.js` 的 `couponExpireHint()` 一处
         assertThat(row.expireAt()).isEqualTo(NOW.plusDays(9));

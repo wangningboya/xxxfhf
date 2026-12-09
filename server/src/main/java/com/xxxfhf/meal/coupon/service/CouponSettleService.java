@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.xxxfhf.meal.coupon.domain.Coupon;
 import com.xxxfhf.meal.coupon.domain.CouponState;
 import com.xxxfhf.meal.coupon.domain.UserCoupon;
-import com.xxxfhf.meal.coupon.domain.ValidType;
 import com.xxxfhf.meal.coupon.mapper.UserCouponMapper;
 import com.xxxfhf.meal.message.domain.NoticeType;
 import com.xxxfhf.meal.message.service.MessageService;
@@ -15,10 +14,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 券与订单的交接：**下单锁券、终态结算、过期清理**（见 技术文档 4.20 / 优惠券需求 第四章）。
@@ -29,8 +29,11 @@ import java.util.List;
  * 下单成功 → LOCKED（与份数占用同一事务）
  *               ↓
  *    订单 completed → USED
- *    订单 cancelled / rejected → 退回（相对期顺延，固定期已过节则 EXPIRED）
+ *    订单 cancelled / rejected → expire_at > now 原样退回 UNUSED / <= now 直接 EXPIRED
  * </pre>
+ *
+ * <p>退回**不顺延有效期**（v3.107）：券是商家给出的承诺，「下单再取消」不该把它变长。
+ * 取消导致的过期**不发站内消息**；自然到期才发（{@link #expireOverdue}）。
  *
  * <p><b>超时释放份数时不放券</b>：订单此时仍是 {@code pending_accept}，商家随时可能接。
  * 放了券，用户就能拿同一张券再开一单，两个单都可能被接 —— 一张券付了两份钱。
@@ -40,8 +43,6 @@ import java.util.List;
 public class CouponSettleService {
 
     private static final Logger log = LoggerFactory.getLogger(CouponSettleService.class);
-
-    private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("MM-dd");
 
     private final UserCouponMapper userCouponMapper;
     private final CouponService couponService;
@@ -122,79 +123,106 @@ public class CouponSettleService {
     }
 
     /**
-     * 退回：相对期券顺延被锁定的时长，固定期券原样退回或置过期。
+     * 退回：**有效期一个字节都不动**，只在「有没有过期」上分两岔（v3.107）。
      *
-     * <p><b>顺延算的是「被锁了多久」</b>，不是「重新给 N 天」：
-     * 后者会让用户反复下单-取消就把一张券永久续命，等于无限券。
+     * <p>{@code expire_at > now} → 原样退回 {@code UNUSED}；{@code <= now} → 直接 {@code EXPIRED}。
+     * 不分相对期 / 固定期，一个判断两支。
      *
-     * <p><b>`start_at` 与 `expire_at` 两列一起推</b>：可用窗口 = 到期 − 生效，
-     * 只推到期那一列，每取消一次窗口就长一截 —— 与「重新给 N 天」是同一个 bug 的两种写法。
+     * <p>曾经按「顺延被锁定时长」写过：两列一起推、可用窗口恒定，逻辑自洽，但**业内没有一家这么做**
+     * （微信小店「以原有效期为准，不因退回而延长」；饿了么/美团「已过期不返还」；
+     * 微信支付代金券「有效期内才退给用户」）。效果是每取消一次白赚一段时间，
+     * 反复下单-取消就是无限续命。
      *
-     * <p>固定期券在订单取消时活动已结束 → 置 {@code EXPIRED} 并**发一条站内消息**。
-     * 静默吞掉一张券，用户下次下单会发现「我明明有张券」却找不到，然后来问；
-     * 一条消息的成本远低于一次解释。
+     * <p><b>过期必须在这一刻判、不能留给定时任务</b>：过期任务只扫 {@code UNUSED}，
+     * 而这张券此刻是 {@code LOCKED}（任务刻意不碰）。不在这里判，用户会在「未使用」里
+     * 看到一张点不了的券，直到下一轮任务（最长 10 分钟）把它挪走。
+     *
+     * <p><b>取消导致的过期不发站内消息</b>：用户刚取消完，再补一条「你的券过期了」是二次打击；
+     * 券会进「已过期」页签，他自己看得到。自然到期那条路才发（见 {@link #expireOverdue}）。
      */
     private void release(Order order, List<UserCoupon> locked) {
         LocalDateTime now = LocalDateTime.now();
         for (UserCoupon item : locked) {
-            Coupon coupon = couponService.couponsOf(List.of(item.getCouponId())).get(item.getCouponId());
-            boolean relative = coupon != null && ValidType.RELATIVE.equals(coupon.getValidType());
-            if (relative) {
-                LocalDateTime lockedAt = item.getLockedAt() == null ? now : item.getLockedAt();
-                long lockedSeconds = Math.max(0, Duration.between(lockedAt, now).getSeconds());
-                LocalDateTime newExpire = item.getExpireAt() == null
-                        ? now.plusSeconds(lockedSeconds)
-                        : item.getExpireAt().plusSeconds(lockedSeconds);
-                // 老数据（v1.93 之前发放）没有 start_at，按「释放时刻」起算即可 ——
-                // 那些券本来都是领取即生效的，推不推 start_at 不影响它们能不能用
-                LocalDateTime baseStart = item.getStartAt() == null ? now : item.getStartAt();
-                LocalDateTime newStart = baseStart.plusSeconds(lockedSeconds);
-                int affected = userCouponMapper.releaseItem(item.getId(), order.getId(), newStart, newExpire);
-                log.info("券退回（顺延 {} 秒）item={} orderNo={} 影响={}",
-                        lockedSeconds, item.getId(), order.getOrderNo(), affected);
-                continue;
-            }
-            // 固定期券：活动没结束就原样退回；结束了就置过期并告知
             if (item.getExpireAt() != null && item.getExpireAt().isAfter(now)) {
-                int affected = userCouponMapper.releaseItem(item.getId(), order.getId(),
-                        item.getStartAt(), item.getExpireAt());
-                log.info("券退回（固定期未结束）item={} orderNo={} 影响={}",
+                int affected = userCouponMapper.releaseItem(item.getId(), order.getId());
+                log.info("券退回（仍在有效期）item={} orderNo={} 影响={}",
                         item.getId(), order.getOrderNo(), affected);
             } else {
                 int affected = userCouponMapper.expireItem(item.getId(), order.getId());
-                if (affected > 0) {
-                    notifyExpiredByCancel(item, coupon);
-                }
-                log.info("券退回即过期（活动已结束）item={} orderNo={} 影响={}",
+                log.info("券退回即过期 item={} orderNo={} 影响={}",
                         item.getId(), order.getOrderNo(), affected);
             }
         }
     }
 
-    private void notifyExpiredByCancel(UserCoupon item, Coupon coupon) {
-        String name = coupon == null ? "优惠券" : coupon.getName();
-        String expireText = item.getExpireAt() == null ? ""
-                : "（有效期到 " + item.getExpireAt().format(DAY_FMT) + "）";
-        messageService.recordToUser(item.getUserId(), NoticeType.COUPON_EXPIRED,
-                "优惠券已失效",
-                "订单已取消，你使用的「" + name + "」" + expireText
-                        + " 已过有效期，不能再使用。下次下单时可以在「我的优惠券」里看看还有哪些可用。");
+    /**
+     * 过期任务：{@code UNUSED} 且已到到期时刻 → {@code EXPIRED}，并给用户发一条站内消息。
+     *
+     * <p><b>先查后逐条更，不能先批量更再发</b>：批量更新拿不到「哪几张是我改的」，
+     * 只能按查询结果发 —— 而查询结果里可能包含别的实例刚改过的券，
+     * 于是用户收到「券早过期了，消息又来一遍」。
+     * 逐条条件更新的**影响行数就是「我抢到了」的唯一凭据**。
+     *
+     * <p><b>不加 {@code @Transactional}</b>：这里没有任何需要原子性的东西，
+     * {@code recordToUser} 自己是 {@code REQUIRES_NEW}。加了反而多出「更新已提交、消息没发」
+     * 与「消息发了、更新回滚」两种时序要处理。
+     *
+     * <p><b>按用户归并成一条</b>：{@code COUPON_EXPIRED} 的点击落点是「我的优惠券」列表页，
+     * 落地看不到具体哪张券，逐张发只是刷屏。
+     *
+     * @return 实际置为过期的张数（不是发出去的消息条数）
+     */
+    public int expireOverdue(int limit) {
+        LocalDateTime now = LocalDateTime.now();
+        List<UserCoupon> changed = new ArrayList<>();
+        long lastId = 0;
+        while (true) {
+            List<UserCoupon> due = userCouponMapper.selectDue(lastId, limit, now);
+            if (due.isEmpty()) {
+                break;
+            }
+            for (UserCoupon item : due) {
+                if (userCouponMapper.expireItemAuto(item.getId()) > 0) {
+                    changed.add(item);
+                }
+            }
+            lastId = due.get(due.size() - 1).getId();
+            if (due.size() < limit) {
+                break;
+            }
+        }
+        if (changed.isEmpty()) {
+            return 0;
+        }
+        notifyExpiredNaturally(changed);
+        log.info("优惠券过期处理：{} 张，涉及 {} 人", changed.size(),
+                changed.stream().map(UserCoupon::getUserId).distinct().count());
+        return changed.size();
     }
 
-    /**
-     * 过期任务：把 {@code UNUSED} 且已过到期时刻的券置为 {@code EXPIRED}。
-     *
-     * <p>条件更新，重复执行无副作用。**不碰 LOCKED**：使用中的券到期了也不能改状态 ——
-     * 它正被一张订单占着，那张单完成后要记「已使用」，中途改成过期就核销不上了。
-     *
-     * @return 实际置为过期的张数
-     */
-    @Transactional
-    public int expireOverdue(int limit) {
-        int affected = userCouponMapper.expireOverdue(LocalDateTime.now(), limit);
-        if (affected > 0) {
-            log.info("优惠券过期处理：{} 张", affected);
+    /** 自然到期消息：一个用户本轮一条，不逐张发 */
+    private void notifyExpiredNaturally(List<UserCoupon> changed) {
+        // 一次取齐券名：逐张查库会让「过期 500 张」变成 500 次查询
+        List<Long> couponIds = changed.stream().map(UserCoupon::getCouponId).distinct().toList();
+        Map<Long, Coupon> coupons = couponService.couponsOf(couponIds);
+        Map<Long, List<UserCoupon>> byUser = new LinkedHashMap<>();
+        for (UserCoupon item : changed) {
+            byUser.computeIfAbsent(item.getUserId(), k -> new ArrayList<>()).add(item);
         }
-        return affected;
+        for (Map.Entry<Long, List<UserCoupon>> entry : byUser.entrySet()) {
+            List<UserCoupon> items = entry.getValue();
+            String content;
+            if (items.size() == 1) {
+                // couponId 非空，但模板可能已被删/查不到 —— get 一个非空 key 是安全的，
+                // 只有 key 为 null 时 Map.of() 才会抛（v3.101 的教训）
+                Coupon coupon = coupons.get(items.get(0).getCouponId());
+                String name = coupon == null ? "优惠券" : coupon.getName();
+                content = "你有一张券已过期：" + name;
+            } else {
+                content = "你有 " + items.size() + " 张券已过期";
+            }
+            messageService.recordToUser(entry.getKey(), NoticeType.COUPON_EXPIRED,
+                    "优惠券已过期", content + "。下次下单前可以在「我的优惠券」里看看还有哪些可用。");
+        }
     }
 }

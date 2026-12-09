@@ -56,6 +56,8 @@ Page({
     previewItems: [],
     /** 明日进行中的订单（待接单 / 已接单 / 待取餐）取最新一笔，没有则为 null 不渲染 */
     orderBar: null,
+    /** 可用券张数（GET /coupon/mine 的 availableCount）：0 不渲染券条，v3.104 / F-D12 */
+    couponCount: 0,
     /** 购物车份数：车里有货才显示悬浮球（与点餐页同款，需求 4.5 / D-15） */
     cartCount: 0,
   },
@@ -122,6 +124,7 @@ Page({
     // 必须放在 return 之前，否则 return 之后就是死代码
     this.loadMessages();
     this.loadOrderBar();
+    this.loadCouponCount();
 
     return app
       .bootstrap(this.shareOptions)
@@ -285,6 +288,26 @@ Page({
 
   onOpenMessages() {
     wx.navigateTo({ url: '/pages/message/index' });
+  },
+
+  /**
+   * 首页券条（v3.104 / F-D12）：复用 `GET /coupon/mine` 的 `availableCount`，不新增接口。
+   *
+   * 与消息 / 订单条同口径：失败静默，不弹错误 —— 首页的第一件事是点餐，
+   * 券接口挂了不该顶一个提示出来。未登录时这里必然 401，同样什么都不做
+   * （引导登录是 bootstrap 的职责）。「我的优惠券」只返回本人券，无越权面。
+   */
+  loadCouponCount() {
+    request({ url: '/coupon/mine' })
+      .then((data) => {
+        this.setData({ couponCount: Number((data && data.availableCount) || 0) });
+      })
+      .catch(() => {});
+  },
+
+  /** 去使用：选券动作在确认页做，券条只负责把用户送到点餐入口（用户定稿） */
+  onUseCoupon() {
+    wx.switchTab({ url: '/pages/index/index' });
   },
 
   /** 营业状态口径与点餐页完全同源，不另算一套 */

@@ -1,6 +1,6 @@
 const app = getApp();
 const { request } = require('../../utils/request');
-const { dateStr, addDays, relativeTime } = require('../../utils/format');
+const { dateStr, addDays, relativeTime, parseTime } = require('../../utils/format');
 const dict = require('../../utils/dict');
 // 只读纯 storage 的链路状态，绝不 require utils/print/printer（那会拉进整套蓝牙 SDK）
 const linkState = require('../../utils/print/link-state');
@@ -230,8 +230,12 @@ Page({
       this.setData({ cutoffText: '' });
       return;
     }
-    // 服务端给的是 2026-11-17T21:00，iOS 对带 T 的字符串解析不稳，换成空格
-    const at = new Date(String(cutoffAt).replace('T', ' ').replace(/-/g, '/'));
+    // 截单时刻和券时间同口径：统一走 parseTime（T / 横线 / 毫秒的 iOS 兼容都在那里）
+    const at = parseTime(cutoffAt);
+    if (!at) {
+      this.setData({ cutoffText: '' });
+      return;
+    }
     const diff = at.getTime() - Date.now();
     if (isNaN(diff)) {
       this.setData({ cutoffText: '' });

@@ -55,6 +55,17 @@
     >{{loading ? '加载中…' : '开始点餐'}}</view>
   </view>
 
+  <!-- 券入口条（v3.104 / F-D12）：票券造型细条，availableCount > 0 才渲染；
+       点「去使用」switchTab 到点餐 Tab，选券在确认页做 -->
+  <view class="coupon-bar" wx:if="{{couponCount > 0}}" bindtap="onUseCoupon">
+    <view class="coupon-chip">券</view>
+    <view class="coupon-text">
+      <view class="coupon-main">{{couponCount}} 张券可用</view>
+      <view class="coupon-sub">下单时选券自动抵扣</view>
+    </view>
+    <view class="coupon-go">去使用 ›</view>
+  </view>
+
   <!-- 明日菜单预览：横向滑动，字段与点餐页同口径；停业或空菜单不渲染 -->
   <view class="menu-preview" wx:if="{{previewItems.length}}">
     <view class="preview-head">

@@ -96,8 +96,9 @@ function assetUrl(path) {
  * 解析服务端的 LocalDateTime。
  *
  * iOS 对 `2026-11-23T12:00:00` 的解析不稳定（可能直接 NaN），必须换成空格、
- * 并把 `-` 换成 `/` —— 这是本项目里所有时间处理都要走一遍的原因，
- * 不要在页面里各写一份。
+ * 并把 `-` 换成 `/`；带毫秒的 `2026/12/09 19:03:03.695` 更是直接 Invalid Date，
+ * 必须把小数秒去掉，落回 iOS 认的 `yyyy/MM/dd HH:mm:ss`。
+ * 这是本项目里所有时间处理都要走一遍的原因，不要在页面里各写一份。
  */
 function parseTime(value) {
   if (!value) {
@@ -106,7 +107,8 @@ function parseTime(value) {
   if (value instanceof Date) {
     return value;
   }
-  const d = new Date(String(value).replace('T', ' ').replace(/-/g, '/'));
+  const text = String(value).replace('T', ' ').replace(/-/g, '/').replace(/\.\d+/, '');
+  const d = new Date(text);
   return isNaN(d.getTime()) ? null : d;
 }
 
@@ -204,45 +206,116 @@ function soldBadge(qty) {
   return '月售 ' + (value > 999 ? '999+' : value);
 }
 
-/**
- * 券的到期提示（`F-L08` / 优惠券需求 2.4）。
- *
- * 服务端只给绝对时刻（`2026-12-15T14:30:00`），**「还有几天」「是不是今天」全在这里算**。
- * 不让服务端下发 `daysLeft` / `expireToday` 的原因：同一件事算两遍，两边就一定会在
- * 「手机时钟比服务器快几小时」这种情形下各说一句，而用户眼前只有一张卡片。
- *
- * 规则：到期当天把时刻说出来（「今天 14:30 到期」）；3 天内说「还有 N 天过期」；
- * 其余不说 —— 用户平时关心「哪天」，只有最后一天才关心「几点」。
- */
-function couponExpireHint(expireAt) {
-  const d = parseTime(expireAt);
-  if (!d || d.getTime() <= Date.now()) {
-    // 已过期（含「今天但已经过了那点」）不再提示，它在「已过期」页签里
-    return '';
-  }
-  const days = dayDiff(d);
-  if (days === 0) {
-    return '今天 ' + hhmm(d) + ' 到期';
-  }
-  return days >= 1 && days <= 3 ? '还有 ' + days + ' 天过期' : '';
+/** HH:mm，两位补零 */
+function hhmm(d) {
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+
+/** 是否落在自然日的收尾（23:59:59）—— 决定到期要不要露时分 */
+function isDayEnd(d) {
+  return d.getHours() === 23 && d.getMinutes() === 59 && d.getSeconds() === 59;
+}
+
+/** 是否落在自然日的开头（00:00:00）—— 决定生效要不要露时分 */
+function isDayStart(d) {
+  return d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0;
 }
 
 /**
- * 下单页选券列表的到期文案。
+ * 券的倒计时提示（`F-L09` / 优惠券需求 2.7.4）。
  *
- * 与卡片不同：这里每张券都要有一行「什么时候到期」，平时写日期、当天写时刻。
- * 只写日期的话，用户在到期当天看到「有效期至 12-15」会以为一整天都能用 ——
- * 而相对期券的终点是**领取时刻 + N×24 小时**（12-15 14:30:00），下午就被拦下了。
+ * 门槛 **剩余 < 2 小时**，与券是按天还是按小时配的**无关、与是否今天也无关**：
+ * 最后 2 小时里主行说「几点结束」（「今天 23:59 到期」）、这句话说「还剩多久」
+ * （「还有 1 小时 20 分过期」）—— 一终点一剩余，不是同一句话，并存不算重复。
+ *
+ * 为什么不用「还有 N 天」：一张 7 天的券第 4 天起说「还有 3 天」对决策没有推动，
+ * 真正推动的是最后两小时。也不按比例（25% 会让 168 小时的券提前 42 小时就开始喊）。
+ *
+ * 服务端只给绝对时刻，这里现算 —— 同一件事算两遍就一定会在「手机时钟偏几小时」时各说一句。
+ */
+function couponExpireHint(expireAt) {
+  const d = parseTime(expireAt);
+  if (!d) {
+    return '';
+  }
+  const ms = d.getTime() - Date.now();
+  // 已过期（归「已过期」页签）或还早（≥ 2 小时）：两种情况都不提示
+  if (ms <= 0 || ms >= 2 * 3600 * 1000) {
+    return '';
+  }
+  const totalMin = Math.floor(ms / 60000);
+  if (totalMin < 1) {
+    return '即将过期';
+  }
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h === 0) {
+    return '还有 ' + m + ' 分钟过期';
+  }
+  return m === 0 ? '还有 ' + h + ' 小时过期' : '还有 ' + h + ' 小时 ' + m + ' 分过期';
+}
+
+/**
+ * 提示行要不要加粗（剩余 < 30 分钟）。
+ *
+ * **必须和 {@link couponExpireHint} 用同一个 `Date.now()` 口径**，否则会出现
+ * 「文案说还有 25 分钟过期、字却没加粗」—— 那正是 v3.105 那个「同一件事算两遍」的老病。
+ * 两处都从 `expireAt` 现算，不传中间结果，避免调用方缓存了一份时间。
+ */
+function couponExpireUrgent(expireAt) {
+  const d = parseTime(expireAt);
+  if (!d) {
+    return false;
+  }
+  const ms = d.getTime() - Date.now();
+  return ms > 0 && ms < 30 * 60 * 1000;
+}
+
+/**
+ * 券的到期主行（`F-L08` / 优惠券需求 2.7.4）。**精度跟随数据**：
+ *
+ * | 终点 | 今天？ | 文案 |
+ * |---|---|---|
+ * | 23:59:59 | 否 | 有效期至 2026-12-15 |
+ * | 23:59:59 | 是 | 今天 23:59 到期 |
+ * | 其他时刻 | 否 | 2026-12-15 15:00 到期 |
+ * | 其他时刻 | 是 | 今天 15:00 到期 |
+ *
+ * **今天到期一律写时分**：终点可以是 15:00 之后，「今天到期」这句话就有两种含义了。
+ * 一个判据同时管住精度与措辞 —— 不露时刻就不说今天，说今天就必须露时刻。
+ *
+ * v1.13 曾定「一律只说日期」，前提是终点恒为 23:59:59；终点可以是任意时刻之后，
+ * 只写日期会让用户以为一整天都能用。这不是推翻，是前提变了。
  */
 function couponExpireText(expireAt) {
   const d = parseTime(expireAt);
   if (!d) {
     return '';
   }
+  const ymd = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   if (dayDiff(d) === 0) {
     return '今天 ' + hhmm(d) + ' 到期';
   }
-  return '有效期至 ' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  return isDayEnd(d) ? '有效期至 ' + ymd : ymd + ' ' + hhmm(d) + ' 到期';
+}
+
+/**
+ * 「未生效」那一行（`F-L21` / 2.7.4），与 {@link couponExpireText} 同构。
+ *
+ * 起点 `00:00:00` 说日期，否则说到分。**不能再用 `String(startAt).slice(0, 10)`**：
+ * 固定期券的起点可以是 `15:00:00`，截到日期就成了「说某天生效、其实那天下午才生效」——
+ * 与 v3.105 修掉的那个 bug 一字不差。
+ */
+function couponStartText(startAt) {
+  const d = parseTime(startAt);
+  if (!d) {
+    return '';
+  }
+  const ymd = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  if (dayDiff(d) === 0) {
+    return '今天 ' + hhmm(d) + ' 起可用';
+  }
+  return isDayStart(d) ? ymd + ' 生效' : ymd + ' ' + hhmm(d) + ' 起可用';
 }
 
 /**
@@ -259,10 +332,6 @@ function dayDiff(d) {
   return Math.round((that.getTime() - today.getTime()) / 86400000);
 }
 
-function hhmm(d) {
-  return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-}
-
 module.exports = {
   yuan,
   parseList,
@@ -277,5 +346,7 @@ module.exports = {
   durationText,
   soldBadge,
   couponExpireHint,
+  couponExpireUrgent,
   couponExpireText,
+  couponStartText,
 };

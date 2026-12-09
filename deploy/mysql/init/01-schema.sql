@@ -628,10 +628,11 @@ CREATE TABLE IF NOT EXISTS `coupon` (
     `issued_qty`          INT          NOT NULL DEFAULT 0 COMMENT '已发出张数，发放时条件更新',
     `per_user_limit`      INT          NOT NULL DEFAULT 0 COMMENT '每人限领（张），0 = 不限；按「持有且未过期未撤回」计',
     `valid_type`          VARCHAR(16)  NOT NULL COMMENT 'FIXED 固定起止 / RELATIVE 领取后生效（可延迟 delay_days 天）',
-    `valid_start`         DATE                  DEFAULT NULL COMMENT 'FIXED 起，含当天',
-    `valid_end`           DATE                  DEFAULT NULL COMMENT 'FIXED 止，按当天 23:59:59 计',
-    `valid_days`          INT                   DEFAULT NULL COMMENT 'RELATIVE 用：**生效后** N 天有效，1~365，按 24 小时计（不是自然日）。语义不是「领取后 N 天」——delay_days=0 时两者等价',
-    `delay_days`          INT          NOT NULL DEFAULT 0 COMMENT 'RELATIVE 的生效延迟天数：0 = 领取即生效，1~365，按 24 小时计。只决定哪天开始能用，不吃 valid_days 的时长；FIXED 恒 0',
+    `valid_start`         DATETIME              DEFAULT NULL COMMENT 'FIXED 起，可带时分秒；留空取领取日 00:00:00（配置页默认预填 00:00:00）',
+    `valid_end`           DATETIME              DEFAULT NULL COMMENT 'FIXED 止，可带时分秒；留空取领取日 23:59:59（配置页默认预填 23:59:59）',
+    `duration_value`      INT                   DEFAULT NULL COMMENT 'RELATIVE 用：**生效后** N 个 duration_unit 有效。DAY 取 1~365（终点第 N 天 23:59:59）/ HOUR 取 1~168（终点 start_at + N 小时，不减 1 秒）',
+    `duration_unit`       VARCHAR(8)   NOT NULL DEFAULT 'DAY' COMMENT 'DAY 天 / HOUR 小时。取值大写在 service 入口归一化。**起点归零 + 终点减一秒只在 DAY 成立**：HOUR 的 start_at 保留领取时刻到秒',
+    `delay_days`          INT          NOT NULL DEFAULT 0 COMMENT 'RELATIVE 的生效延迟天数：0 = 领取即生效，1~365，按自然日计。只决定哪天开始能用，不吃 duration_value 的时长；可与 HOUR 组合（起点 = 领取时刻 + D 天）；FIXED 恒 0',
     `grant_type`          VARCHAR(16)  NOT NULL DEFAULT 'MANUAL' COMMENT 'MANUAL 无自动规则（本期唯一）/ NEWBIE / ORDER_COUNT（后两个未实现）',
     `status`              VARCHAR(16)  NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT 草稿 / ACTIVE 进行中 / STOPPED 已停发。停发只影响新发放，已发出的券照常可用',
     `remark`              VARCHAR(200)          DEFAULT NULL COMMENT '内部备注，用户端不可见',
@@ -659,12 +660,14 @@ CREATE TABLE IF NOT EXISTS `coupon` (
 --   系统自动发  newbie:{couponId}:{userId} / count:{couponId}:{userId}:{周期键}  ← 本期不产生
 --
 -- start_at / expire_at 在发放时算好写死，判定只看这两列、不回查模板：
--- 模板改了有效期时长或延迟天数，已发出的券不受影响。
---   FIXED    start_at = valid_start 00:00      expire_at = valid_end 23:59:59
---   RELATIVE start_at = 领取 + delay_days 天    expire_at = start_at + valid_days 天
--- 相对有效期券被退回时**顺延被锁定的时长**（两列一起 + 释放时刻 − locked_at），
--- 不能写成「now + 原 N 天」—— 那样反复下单-取消就能让一张券永久续命，等于无限券；
--- 只推 expire_at 不推 start_at 是同一种续命的另一种写法。
+-- 模板改了有效期时长或延迟天数，已发出的券不受影响 —— 这也是「把模板 valid_end 改到昨天」
+-- 只危害**之后发的券**（发出来就是过去时刻）、不危害已发券的原因。
+--   FIXED         start_at = valid_start             expire_at = valid_end
+--   RELATIVE+DAY  start_at = (领取日 + D) 00:00:00   expire_at = start_at + N 天 − 1 秒
+--   RELATIVE+HOUR start_at = 领取时刻 + D 天         expire_at = start_at + N 小时（不减 1 秒）
+-- 「起点归零 + 终点减一秒」只在 DAY 成立：HOUR 归零会让下午领的 2 小时券发出来就过期。
+-- **退回一律不改这两列**（v3.107）：expire_at > now 原样回 UNUSED，<= now 直接 EXPIRED。
+-- 曾按「顺延被锁定的时长」写过，等于每取消一次白赚一段时间，反复下单-取消就是无限续命。
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `user_coupon` (
     `id`             BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -672,12 +675,12 @@ CREATE TABLE IF NOT EXISTS `user_coupon` (
     `user_id`        BIGINT      NOT NULL COMMENT '归属用户；顾客与商家账号都可以',
     `status`         VARCHAR(16) NOT NULL DEFAULT 'UNUSED' COMMENT 'UNUSED/LOCKED/USED/EXPIRED/REVOKED；后三个终态不可逆',
     `received_at`    DATETIME    NOT NULL COMMENT '发放时刻',
-    `start_at`       DATETIME    NOT NULL COMMENT '生效时刻，发放时算好写死：FIXED=valid_start 00:00 / RELATIVE=领取+delay_days 天。未到这一刻即「未生效」：不能锁券、不进可用列表、不计角标',
-    `expire_at`      DATETIME    NOT NULL COMMENT '到期时刻，发放时算好写死（RELATIVE = start_at + valid_days 天）；判定只看 start_at / expire_at 两列',
+    `start_at`       DATETIME    NOT NULL COMMENT '生效时刻，发放时算好写死：FIXED=valid_start / RELATIVE+DAY=(领取日+D) 00:00 / RELATIVE+HOUR=领取时刻+D 天。未到这一刻即「未生效」：不能锁券、不进可用列表、不计角标',
+    `expire_at`      DATETIME    NOT NULL COMMENT '到期时刻，发放时算好写死：FIXED=valid_end / RELATIVE+DAY=start_at+N 天−1 秒 / RELATIVE+HOUR=start_at+N 小时；判定只看 start_at / expire_at 两列',
     `grant_key`      VARCHAR(80) NOT NULL COMMENT '发放幂等键，唯一。前缀由发起者决定，与模板 grant_type 无关',
     `batch_no`       VARCHAR(32)          DEFAULT NULL COMMENT '手动发券批次号；一次提交一个',
     `lock_order_id`  BIGINT               DEFAULT NULL COMMENT '占用它的订单；UNUSED 时为空',
-    `locked_at`      DATETIME             DEFAULT NULL COMMENT '锁定时刻；退回时用它算顺延时长',
+    `locked_at`      DATETIME             DEFAULT NULL COMMENT '锁定时刻；**不再参与有效期计算**（v3.107 起退回不顺延），保留作审计与排查',
     `used_order_id`  BIGINT               DEFAULT NULL COMMENT '核销的订单',
     `used_at`        DATETIME             DEFAULT NULL COMMENT '核销时刻',
     `released_count` INT         NOT NULL DEFAULT 0 COMMENT '被退回次数；仅观测用，不参与任何校验',

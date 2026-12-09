@@ -11,6 +11,7 @@ import com.xxxfhf.meal.coupon.domain.Coupon;
 import com.xxxfhf.meal.coupon.domain.CouponState;
 import com.xxxfhf.meal.coupon.domain.CouponStatus;
 import com.xxxfhf.meal.coupon.domain.DeductionMode;
+import com.xxxfhf.meal.coupon.domain.DurationUnit;
 import com.xxxfhf.meal.coupon.domain.GrantType;
 import com.xxxfhf.meal.coupon.domain.ScopeType;
 import com.xxxfhf.meal.coupon.domain.UserCoupon;
@@ -37,6 +38,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -78,8 +80,10 @@ public class CouponService {
 
     private static final DateTimeFormatter BATCH_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
-    /** 「未生效」提示里的日期：只写月-日，与「我的券」卡片一致 */
-    private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("MM-dd");
+    /**
+     * 商家侧有效期文案：到分钟。商家对账要看精确时刻，截到日期会把「15:00 截止」说成「那天」
+     */
+    private static final DateTimeFormatter MINUTE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final CouponMapper couponMapper;
     private final UserCouponMapper userCouponMapper;
@@ -387,11 +391,11 @@ public class CouponService {
                 ? "优惠券" : coupon.getName();
         String range;
         if (startAt != null && startAt.isAfter(now)) {
-            range = startAt.format(DAY_FMT) + " 起可用"
-                    + (expireAt == null ? "" : "，有效期到 " + expireAt.format(DAY_FMT));
+            range = CouponCalc.startText(startAt) + " 起可用"
+                    + (expireAt == null ? "" : "，有效期到 " + CouponCalc.endText(expireAt));
         } else {
-            String from = startAt == null ? now.format(DAY_FMT) : startAt.format(DAY_FMT);
-            range = from + " 至 " + (expireAt == null ? "长期" : expireAt.format(DAY_FMT)) + " 可用";
+            String from = startAt == null ? CouponCalc.startText(now) : CouponCalc.startText(startAt);
+            range = from + " 至 " + (expireAt == null ? "长期" : CouponCalc.endText(expireAt)) + " 可用";
         }
         return name + "（" + CouponCalc.deductionText(coupon) + "）：" + range
                 + "，下单时在「我的优惠券」里选它";
@@ -744,7 +748,7 @@ public class CouponService {
         }
         if (item.getStartAt() != null && item.getStartAt().isAfter(now)) {
             // 未生效与已过期是两种不同的「不能用」：说「已过期」会让用户以为券废了，直接删掉
-            throw BizException.conflict("这张券 " + item.getStartAt().format(DAY_FMT)
+            throw BizException.conflict("这张券 " + CouponCalc.startText(item.getStartAt())
                     + " 才生效，现在还不能用");
         }
         if (item.getExpireAt() != null && !item.getExpireAt().isAfter(now)) {
@@ -830,7 +834,9 @@ public class CouponService {
         coupon.setValidType(upper(cmd.validType()));
         coupon.setValidStart(cmd.validStart());
         coupon.setValidEnd(cmd.validEnd());
-        coupon.setValidDays(cmd.validDays());
+        coupon.setDurationValue(cmd.durationValue());
+        // 单位也走归一化：前端传 'hour' / 不传都收，落库只留大写一种（与券域其它枚举同一规矩）
+        coupon.setDurationUnit(DurationUnit.of(cmd.durationUnit()));
         coupon.setDelayDays(cmd.delayDays());
         String grantType = upper(cmd.grantType());
         coupon.setGrantType(grantType == null ? GrantType.MANUAL : grantType);
@@ -910,22 +916,34 @@ public class CouponService {
         }
         if (ValidType.FIXED.equals(coupon.getValidType())) {
             if (coupon.getValidStart() == null || coupon.getValidEnd() == null) {
-                throw BizException.param("固定有效期必须填起止日期");
+                throw BizException.param("固定有效期必须填起止时刻");
             }
-            if (coupon.getValidEnd().isBefore(coupon.getValidStart())) {
-                throw BizException.param("结束日期不能早于开始日期");
+            // 到秒比较，不是到天：FIXED 券可以配「12-09 15:00:00」，同一天的 09:00~15:00 是合法的
+            if (!coupon.getValidEnd().isAfter(coupon.getValidStart())) {
+                throw BizException.param("结束时刻必须晚于开始时刻");
             }
-            if (coupon.getValidEnd().isBefore(LocalDate.now())) {
-                throw BizException.param("结束日期已经过去了，这张券发出去就是过期的");
+            // 这一条**编辑也要过**（validateFace 是新建/编辑/启用共用的）。
+            // 危害不是「已发券作废」—— 券的时刻在发放时写死，改模板动不了它；
+            // 危害是「改完之后再发的券，expire_at 已经是个过去时刻」：
+            // 用户领到一张立刻进「已过期」的券，商家以为发出去了，两边都看不出哪里错。
+            // 想提前收场请用「停用」，那条路不动已发的券。
+            if (coupon.getValidEnd().isBefore(LocalDateTime.now())) {
+                throw BizException.param("结束时刻已经过去了，这张券再发出去就是过期的；要提前收场请用「停用」");
             }
-            coupon.setValidDays(null);
+            coupon.setDurationValue(null);
+            coupon.setDurationUnit(DurationUnit.DAY);
             // 延迟生效只属于 RELATIVE：固定期券的起点就是 valid_start，留着 delay_days
             // 会让「这张券到底哪天生效」有两个答案
             coupon.setDelayDays(0);
         } else {
-            Integer days = coupon.getValidDays();
-            if (days == null || days < 1 || days > 365) {
-                throw BizException.param("生效后有效天数填 1~365");
+            String unit = DurationUnit.of(coupon.getDurationUnit());
+            coupon.setDurationUnit(unit);
+            Integer value = coupon.getDurationValue();
+            if (value == null || value < DurationUnit.minValue(unit)
+                    || value > DurationUnit.maxValue(unit)) {
+                throw BizException.param(DurationUnit.isHour(unit)
+                        ? "生效后有效小时数填 1~168"
+                        : "生效后有效天数填 1~365");
             }
             Integer delay = coupon.getDelayDays();
             if (delay == null) {
@@ -948,32 +966,72 @@ public class CouponService {
     /**
      * 这张券的**生效时刻**：发放时算好写死，之后判定只看这一列。
      *
-     * <p>固定期券按 {@code valid_start} 当天 00:00；相对期券按领取时刻 + {@code delay_days} 天
-     * （按 24 小时计，不按自然日切 —— 白天发的券不会因为「次日 00:00」被提前半天生效）。
+     * <p>三个分支：
+     * <ul>
+     *   <li>{@code FIXED}：{@code valid_start} <b>原样</b>，是个绝对时刻（可带时分秒）</li>
+     *   <li>{@code RELATIVE + DAY}：领取日 + {@code delay_days} 天的 <b>00:00</b></li>
+     *   <li>{@code RELATIVE + HOUR}：领取<b>时刻</b> + {@code delay_days} 天，<b>保留时分秒、不归零</b></li>
+     * </ul>
+     *
+     * <p><b>为什么按天归零、按小时不归零</b>：「N 天」在用户脑子里是 N 个完整自然日，
+     * 必须从零点起算；而「N 小时」的全部意义就是**从领到那一刻开始倒计时**。
+     * 小时也归零的话，{@code delay_days = 0} 的 2 小时券在下午 3 点领到手，
+     * 起点被抹成当天 00:00、终点就成了当天 02:00 —— <b>发出来就已经过期</b>，
+     * 库里 UNUSED、页面显示可用、一进结算判过期（v3.110 修掉的正是这个）。
+     *
+     * <p>「起点归零 + 终点减一秒」是**按天的一整套动作**，按小时两样都不做。
+     * 与 {@link #expireAtOf} 的 {@code − 1 秒} 是同一个适用范围的两半，改一半就出错。
+     *
+     * <p>历史：v3.102 曾把所有分支统一归零，治的是「12-08 20:43 发的 D=1 券落成 12-09 20:43、
+     * 卡片只显示日期于是整个白天说今天生效却下不了单」那个 bug。那个结论对 {@code DAY} 仍然成立，
+     * 但不能顺手复制给 {@code HOUR}。
+     *
+     * <p>{@code HOUR} 分支要先截到秒：{@code now()} 带纳秒、{@code DATETIME} 写库会截掉，
+     * 内存值与库值差几百毫秒会让 {@code start_at <= now} 与 {@code expire_at <= now}
+     * 在同一个瞬间给出相反结论。
      */
     LocalDateTime startAtOf(Coupon coupon, LocalDateTime receivedAt) {
         if (ValidType.FIXED.equals(coupon.getValidType())) {
-            LocalDate start = coupon.getValidStart();
-            return (start == null ? receivedAt.toLocalDate() : start).atStartOfDay();
+            LocalDateTime start = coupon.getValidStart();
+            return start == null ? receivedAt.toLocalDate().atStartOfDay() : start;
         }
         int delay = coupon.getDelayDays() == null ? 0 : coupon.getDelayDays();
-        return receivedAt.plusDays(delay);
+        if (DurationUnit.isHour(coupon.getDurationUnit())) {
+            // 保时分秒：2 小时券从领到那一刻起算
+            return receivedAt.truncatedTo(ChronoUnit.SECONDS).plusDays(delay);
+        }
+        return receivedAt.toLocalDate().plusDays(delay).atStartOfDay();
     }
 
     /**
      * 这张券的到期时刻：发放时算好写死，之后判定只看这一列。
      *
-     * <p>固定期券按 {@code valid_end} 当天 23:59:59；相对期券按 **{@code start_at} + N 天**
-     * —— 不是「领取时刻 + N 天」。后者会让延迟 `D` 天生效的券少掉 `D` 天可用期，
-     * 商家按 N 天许诺、用户只拿到 N−D 天，而这种差额事后没有任何地方能看出来。
+     * <p>三个分支：
+     * <ul>
+     *   <li>{@code FIXED}：{@code valid_end} 原样</li>
+     *   <li>{@code RELATIVE + DAY}：<b>{@code start_at + N 天 − 1 秒}</b></li>
+     *   <li>{@code RELATIVE + HOUR}：<b>{@code start_at + N 小时}</b>，<b>不减 1 秒</b></li>
+     * </ul>
+     *
+     * <p>为什么是 {@code start_at + N} 而不是「领取 + N」：后者会让延迟 {@code D} 天生效的券
+     * 少掉 {@code D} 天可用期，商家按 N 天许诺、用户只拿到 N−D 天，事后没有任何地方能看出来。
+     *
+     * <p>为什么按天才要 {@code − 1 秒}：{@code start_at} 是 00:00，加满 N 天落在第 N+1 天的
+     * 00:00。不减这一秒，券会多出一个零点瞬间；减掉才是第 N 天的 23:59:59，
+     * 与固定期券的收尾时刻对齐，「生效后 N 天」就是**整整 N 个自然日**。
+     * <b>小时制没有「第 N 个自然日」这个概念</b>，减 1 秒会让「2 小时券」变成 1:59:59。
      */
     LocalDateTime expireAtOf(Coupon coupon, LocalDateTime receivedAt) {
         if (ValidType.FIXED.equals(coupon.getValidType())) {
-            LocalDate end = coupon.getValidEnd();
-            return (end == null ? receivedAt.toLocalDate() : end).atTime(23, 59, 59);
+            LocalDateTime end = coupon.getValidEnd();
+            return end == null ? receivedAt.toLocalDate().atTime(23, 59, 59) : end;
         }
-        int days = coupon.getValidDays() == null ? 1 : coupon.getValidDays();
-        return startAtOf(coupon, receivedAt).plusDays(days);
+        LocalDateTime startAt = startAtOf(coupon, receivedAt);
+        int value = coupon.getDurationValue() == null ? 1 : coupon.getDurationValue();
+        if (DurationUnit.isHour(coupon.getDurationUnit())) {
+            return startAt.plusHours(value);
+        }
+        return startAt.plusDays(value).minusSeconds(1);
     }
 
     /** 查重键：前缀由**发起者**决定，与模板的 grantType 无关 */
@@ -1005,7 +1063,8 @@ public class CouponService {
                 coupon.getIssuedQty() == null ? 0 : coupon.getIssuedQty(),
                 coupon.getPerUserLimit() == null ? 0 : coupon.getPerUserLimit(),
                 coupon.getValidType(), ValidType.label(coupon.getValidType()),
-                coupon.getValidStart(), coupon.getValidEnd(), coupon.getValidDays(),
+                coupon.getValidStart(), coupon.getValidEnd(),
+                coupon.getDurationValue(), DurationUnit.of(coupon.getDurationUnit()),
                 coupon.getDelayDays() == null ? 0 : coupon.getDelayDays(),
                 coupon.getGrantType(), GrantType.label(coupon.getGrantType()),
                 coupon.getStatus(), CouponStatus.label(coupon.getStatus()),
@@ -1052,17 +1111,22 @@ public class CouponService {
         return CouponCalc.scopeText(coupon, labels);
     }
 
+    /** 模板列表 / 详情的「有效期」一栏。商家侧一律到分钟 —— 对账要看精确时刻 */
     private static String validRangeText(Coupon coupon) {
         if (ValidType.FIXED.equals(coupon.getValidType())) {
-            LocalDate start = coupon.getValidStart();
-            LocalDate end = coupon.getValidEnd();
+            LocalDateTime start = coupon.getValidStart();
+            LocalDateTime end = coupon.getValidEnd();
             if (start == null || end == null) {
                 return "";
             }
-            return start + " 至 " + end;
+            return MINUTE_FMT.format(start) + " 至 " + MINUTE_FMT.format(end);
         }
-        return coupon.getValidDays() == null ? "" : relativeText(
-                coupon.getValidDays(), coupon.getDelayDays() == null ? 0 : coupon.getDelayDays());
+        Integer value = coupon.getDurationValue();
+        if (value == null) {
+            return "";
+        }
+        return relativeText(value, DurationUnit.of(coupon.getDurationUnit()),
+                coupon.getDelayDays() == null ? 0 : coupon.getDelayDays());
     }
 
     /**
@@ -1072,12 +1136,16 @@ public class CouponService {
      * 历史文档都是这么写的，改它只会让对不上的人来问一次。
      * {@code > 0} 时两个数都要写出来，并且**写「生效后 N 天」而不是「领取后 N 天」**：
      * 后者在延迟生效的券上是错的（终点是 `start_at + N`）。
+     *
+     * <p>单位必须是「天」或「小时」，不能一律写「天」：一张 `HOUR = 2` 的券在列表上
+     * 写着「领取后 2 天内有效」，商家会以为配错了、再去改一次，而其实配的是对的。
      */
-    private static String relativeText(int validDays, int delayDays) {
+    private static String relativeText(int value, String unit, int delayDays) {
+        String span = value + " " + DurationUnit.label(unit);
         if (delayDays <= 0) {
-            return "领取后 " + validDays + " 天内有效";
+            return "领取后 " + span + "内有效";
         }
-        return "领取后 " + delayDays + " 天生效，生效后 " + validDays + " 天内有效";
+        return "领取后 " + delayDays + " 天生效，生效后 " + span + "内有效";
     }
 
     private Map<Long, User> usersOf(List<Long> ids) {
@@ -1199,7 +1267,8 @@ public class CouponService {
                              Integer maxDiscountAmount, String scopeType, String scopeTypeLabel,
                              String scopeValues, String scopeText, int totalQty, int issuedQty,
                              int perUserLimit, String validType, String validTypeLabel,
-                             LocalDate validStart, LocalDate validEnd, Integer validDays,
+                             LocalDateTime validStart, LocalDateTime validEnd,
+                             Integer durationValue, String durationUnit,
                              int delayDays, String grantType, String grantTypeLabel, String status,
                              String statusLabel, String remark, String deductionText,
                              String thresholdText, String validRangeText) {
@@ -1254,7 +1323,7 @@ public class CouponService {
             if (effective || startAt == null || !CouponState.UNUSED.equals(status)) {
                 return "";
             }
-            return startAt.format(DAY_FMT) + " 生效";
+            return CouponCalc.startText(startAt) + " 生效";
         }
 
         /** 已过期的副本：过期任务还没扫到，但用户看到的不该是「未使用」 */
@@ -1291,7 +1360,8 @@ public class CouponService {
                               Integer discountAmount, Integer discountPercent,
                               Integer maxDiscountAmount, String scopeType, String scopeValues,
                               Integer totalQty, Integer perUserLimit, String validType,
-                              LocalDate validStart, LocalDate validEnd, Integer validDays,
+                              LocalDateTime validStart, LocalDateTime validEnd,
+                              Integer durationValue, String durationUnit,
                               Integer delayDays, String grantType, String remark) {
 
         /**
@@ -1300,16 +1370,36 @@ public class CouponService {
          * <p>保留它不是为了「少改几处测试」，而是因为「不传」本身就是合法语义 ——
          * v1.93 之前发的券全部是领取即生效，老版本网页后台（`admin/dist` 里的旧包）
          * 也不会传这个字段。缺字段时按 0 处理，比 400 更符合直觉：商家没选延迟，就是不想延迟。
+         *
+         * <p>v3.110 又加了一个 {@code durationUnit}，默认按 {@code DAY}：
+         * 老前端只知道「N 天」，传上来的数值就该被当成天。
          */
         public SaveCommand(String name, String deductionMode, Integer thresholdAmount,
                            Integer discountAmount, Integer discountPercent,
                            Integer maxDiscountAmount, String scopeType, String scopeValues,
                            Integer totalQty, Integer perUserLimit, String validType,
-                           LocalDate validStart, LocalDate validEnd, Integer validDays,
+                           LocalDateTime validStart, LocalDateTime validEnd, Integer durationValue,
                            String grantType, String remark) {
             this(name, deductionMode, thresholdAmount, discountAmount, discountPercent,
                     maxDiscountAmount, scopeType, scopeValues, totalQty, perUserLimit, validType,
-                    validStart, validEnd, validDays, null, grantType, remark);
+                    validStart, validEnd, durationValue, DurationUnit.DAY, null, grantType, remark);
+        }
+
+        /**
+         * v1.93 ~ v3.109 的 17 参形态：有延迟天数、没有时长单位。
+         *
+         * <p>同样按 {@code DAY} 兜底：那段时间只有「天」这一种粒度，
+         * 传上来的一定是天数。**不能让它默认成 HOUR**，否则老后台配的「7」会变成 7 小时。
+         */
+        public SaveCommand(String name, String deductionMode, Integer thresholdAmount,
+                           Integer discountAmount, Integer discountPercent,
+                           Integer maxDiscountAmount, String scopeType, String scopeValues,
+                           Integer totalQty, Integer perUserLimit, String validType,
+                           LocalDateTime validStart, LocalDateTime validEnd, Integer durationValue,
+                           Integer delayDays, String grantType, String remark) {
+            this(name, deductionMode, thresholdAmount, discountAmount, discountPercent,
+                    maxDiscountAmount, scopeType, scopeValues, totalQty, perUserLimit, validType,
+                    validStart, validEnd, durationValue, DurationUnit.DAY, delayDays, grantType, remark);
         }
     }
 

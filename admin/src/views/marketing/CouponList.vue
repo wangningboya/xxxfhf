@@ -139,29 +139,47 @@
           <el-form-item label="领取后多少天生效">
             <el-input-number v-model="form.delayDays" :min="0" :max="365" :step="1" />
             <span class="hint-inline">
-              0 = 领取即生效；填 2 表示「领取 2 天后生效」，按领取时刻 + 2×24 小时算，不按自然日切
+              0 = 领取即生效。延迟按天、可与「小时」组合：起点 = 领取时刻 + D 天
             </span>
           </el-form-item>
-          <el-form-item label="生效后有效天数" required>
-            <el-input-number v-model="form.validDays" :min="1" :max="365" :step="1" />
+          <el-form-item label="有效时长" required>
+            <el-radio-group v-model="form.durationUnit" style="margin-right: 12px">
+              <el-radio-button value="DAY">天</el-radio-button>
+              <el-radio-button value="HOUR">小时</el-radio-button>
+            </el-radio-group>
+            <el-input-number
+              v-model="form.durationValue"
+              :min="1"
+              :max="form.durationUnit === 'HOUR' ? 168 : 365"
+              :step="1"
+            />
             <span class="hint-inline">
-              天。到期 = 生效时刻 + N×24 小时 —— 从「生效」那一刻起算，上面填的延迟天数不占这个数
+              按天：起点那天 00:00:00、终点第 N 天 23:59:59；按小时：从领到那一刻起算 N 小时（不减一秒）。
+              延迟天数不占这段时长
             </span>
           </el-form-item>
         </template>
         <template v-else>
-          <el-form-item label="起止日期" required>
+          <el-form-item label="开始时刻" required>
             <el-date-picker
-              v-model="form.validRange"
-              type="daterange"
-              value-format="YYYY-MM-DD"
-              start-placeholder="开始"
-              end-placeholder="结束"
+              v-model="form.validStartAt"
+              type="datetime"
+              value-format="YYYY-MM-DDTHH:mm:ss"
+              :default-time="startDefaultTime"
+              placeholder="选择开始日期"
             />
           </el-form-item>
-          <el-form-item>
+          <el-form-item label="结束时刻" required>
+            <el-date-picker
+              v-model="form.validEndAt"
+              type="datetime"
+              value-format="YYYY-MM-DDTHH:mm:ss"
+              :default-time="endDefaultTime"
+              placeholder="选择结束日期"
+            />
             <span class="hint-inline">
-              固定期券到期即止；订单取消时若活动已结束，券作废并发一条站内消息告知
+              时刻默认 00:00:00 / 23:59:59（只改日期就是「那天结束前都能用」）。改到 15:00 就是那天下午三点截止。
+              想提前收场请用「停发」—— 把结束时刻改到过去会被拒，因为之后发的券会立刻过期
             </span>
           </el-form-item>
         </template>
@@ -459,6 +477,16 @@ const saving = ref(false);
 const form = ref({});
 
 /**
+ * 固定期券的时刻默认值（2.7.5 定：预填而不是留空）。
+ *
+ * 商家选完日期就直接保存了，旁边那行「默认 23:59:59」根本不会看；
+ * 预填让「发出去的是什么」在保存前就可见，且不改变任何语义 —— 这两个值本来就是
+ * 「那天结束前都能用」的含义。改到 15:00 才是「下午三点截止」。
+ */
+const startDefaultTime = new Date(2000, 0, 1, 0, 0, 0);
+const endDefaultTime = new Date(2000, 0, 1, 23, 59, 59);
+
+/**
  * 枚举值比较前统一转大写。
  *
  * 券域枚举（`AMOUNT` / `ACTIVE` / `RELATIVE` / `UNUSED`）在库、接口、常量里一律大写。
@@ -483,8 +511,10 @@ function blankForm() {
     scopeValues: [],
     validType: 'RELATIVE',
     delayDays: 0,
-    validDays: 7,
-    validRange: [],
+    durationValue: 7,
+    durationUnit: 'DAY',
+    validStartAt: '',
+    validEndAt: '',
     totalQty: 100,
     perUserLimit: 1,
     remark: '',
@@ -511,11 +541,13 @@ function openForm(row) {
     scopeType,
     scopeValues: row.scopeValues ? row.scopeValues.split(',') : [],
     validType,
-    // 相对期券丢了天数就成了「N 天却不知道 N 是几」，回落到 7 而不是留空
-    validDays: row.validDays || 7,
+    // 相对期券丢了数值就成了「N 却不知道 N 是几」，回落到 7 而不是留空
+    durationValue: row.durationValue || 7,
+    durationUnit: norm(row.durationUnit) === 'HOUR' ? 'HOUR' : 'DAY',
     // 延迟天数缺失 = 领取即生效（v1.93 之前建的券全是这种），回落 0 而不是留空
     delayDays: Number(row.delayDays || 0),
-    validRange: row.validStart && row.validEnd ? [row.validStart, row.validEnd] : [],
+    validStartAt: row.validStart || '',
+    validEndAt: row.validEnd || '',
     totalQty: row.totalQty,
     perUserLimit: row.perUserLimit,
     remark: row.remark || '',
@@ -530,11 +562,14 @@ function onModeChange(mode) {
   }
 }
 
-/** 切到「领取后 N 天」时同理：N 留空会报「请填写有效天数」 */
+/** 切到「领取后生效」时同理：数值留空会报「请填写有效时长」 */
 function onValidTypeChange(type) {
   if (type === 'RELATIVE') {
-    if (!form.value.validDays) {
-      form.value.validDays = 7;
+    if (!form.value.durationValue) {
+      form.value.durationValue = 7;
+    }
+    if (!form.value.durationUnit) {
+      form.value.durationUnit = 'DAY';
     }
     if (form.value.delayDays === null || form.value.delayDays === undefined) {
       // 延迟留空 = 领取即生效，不是「没填所以报错」
@@ -565,9 +600,11 @@ function submitForm() {
     totalQty: f.totalQty || 0,
     perUserLimit: f.perUserLimit || 0,
     validType: f.validType,
-    validStart: f.validType === 'FIXED' ? (f.validRange || [])[0] : null,
-    validEnd: f.validType === 'FIXED' ? (f.validRange || [])[1] : null,
-    validDays: f.validType === 'RELATIVE' ? f.validDays : null,
+    // 固定期：直接传 ISO 时刻（picker 已按 YYYY-MM-DDTHH:mm:ss 格式化）
+    validStart: f.validType === 'FIXED' ? (f.validStartAt || null) : null,
+    validEnd: f.validType === 'FIXED' ? (f.validEndAt || null) : null,
+    durationValue: f.validType === 'RELATIVE' ? f.durationValue : null,
+    durationUnit: f.validType === 'RELATIVE' ? (f.durationUnit || 'DAY') : null,
     delayDays: f.validType === 'RELATIVE' ? f.delayDays || 0 : null,
     // 本期只有手动发；字段留着，将来加自动发只是多几个取值
     grantType: 'MANUAL',

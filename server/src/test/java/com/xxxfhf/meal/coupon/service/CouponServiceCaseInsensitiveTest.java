@@ -9,6 +9,7 @@ import com.xxxfhf.meal.coupon.domain.Coupon;
 import com.xxxfhf.meal.coupon.domain.CouponState;
 import com.xxxfhf.meal.coupon.domain.CouponStatus;
 import com.xxxfhf.meal.coupon.domain.DeductionMode;
+import com.xxxfhf.meal.coupon.domain.DurationUnit;
 import com.xxxfhf.meal.coupon.domain.GrantType;
 import com.xxxfhf.meal.coupon.domain.ScopeType;
 import com.xxxfhf.meal.coupon.domain.UserCoupon;
@@ -117,7 +118,8 @@ class CouponServiceCaseInsensitiveTest {
         coupon.setIssuedQty(0);
         coupon.setPerUserLimit(1);
         coupon.setValidType(ValidType.RELATIVE);
-        coupon.setValidDays(7);
+        coupon.setDurationValue(7);
+        coupon.setDurationUnit(DurationUnit.DAY);
         coupon.setGrantType(GrantType.MANUAL);
         coupon.setStatus(status);
         return coupon;

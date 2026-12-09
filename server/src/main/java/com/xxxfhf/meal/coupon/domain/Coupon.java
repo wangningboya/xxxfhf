@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -64,19 +63,37 @@ public class Coupon {
     /** {@link ValidType#FIXED} / {@link ValidType#RELATIVE} */
     private String validType;
 
-    private LocalDate validStart;
-    private LocalDate validEnd;
-
-    /** RELATIVE 用：**生效后** N 天有效，1~365，按 24 小时计。`delayDays = 0` 时等价于「领取后 N 天」 */
-    private Integer validDays;
+    /** 固定期起点，可带时分秒；留空时发放按「领取日 00:00:00」兜底 */
+    private LocalDateTime validStart;
+    /** 固定期终点，可带时分秒；留空时发放按「领取日 23:59:59」兜底 */
+    private LocalDateTime validEnd;
 
     /**
-     * RELATIVE 的**生效延迟天数**：0 = 领取即生效，1~365，按 24 小时计。
+     * RELATIVE 用：**生效后** N 个 {@link #durationUnit} 有效。
      *
-     * <p>与 {@link #validDays} 是**两个数字**：它只决定「哪天开始能用」，
-     * 不占用有效时长 —— `delayDays = 2`、`validDays = 5` 就是「第 3 天起可用，完整用满 5 天」。
+     * <p>{@code DAY} 取 1~365，终点 = 第 N 天 23:59:59；{@code HOUR} 取 1~168，
+     * 终点 = {@code start_at + N 小时}。原字段名 {@code valid_days}（v3.110 改名）——
+     * 装小时数却叫 days 是最容易「看不出异常」的那类坑。
+     */
+    private Integer durationValue;
+
+    /**
+     * 时长单位，{@link DurationUnit#DAY} / {@link DurationUnit#HOUR}，空值按 {@code DAY}。
+     *
+     * <p><b>它决定起点要不要归零、终点要不要减一秒</b>，两件事必须成套做：
+     * {@code DAY} 起点归零 00:00、终点 −1 秒；{@code HOUR} 起点保留领取时刻、终点不减。
+     */
+    private String durationUnit;
+
+    /**
+     * RELATIVE 的**生效延迟天数**：0 = 领取即生效，1~365，按自然日计（生效落在「领取日 + D 天」的 00:00）。
+     *
+     * <p>与 {@link #durationValue} 是**两个数字**：它只决定「哪天开始能用」，
+     * 不占用有效时长 —— `delayDays = 2`、`durationValue = 5 DAY` 就是「第 3 天零点起可用，完整用满 5 个自然日」。
      * 写成「终点 = 领取 + N」的算法（微信卡券那套）会让用户实际只剩 3 天，商家按 5 天许诺、
-     * 用户只拿到 3 天，事后无从解释。终点一律 `start_at + N`。
+     * 用户只拿到 3 天，事后无从解释。终点一律 `start_at + N 天 − 1 秒`。
+     *
+     * <p>可与 {@code HOUR} 组合（v3.110）：此时起点 = 领取时刻 + D 天，<b>保留时分秒</b>。
      *
      * <p>FIXED 时恒为 0（归零在 {@code CouponService.validateFace} 里做，不信前端传值）。
      */
@@ -228,28 +245,36 @@ public class Coupon {
         this.validType = validType;
     }
 
-    public LocalDate getValidStart() {
+    public LocalDateTime getValidStart() {
         return validStart;
     }
 
-    public void setValidStart(LocalDate validStart) {
+    public void setValidStart(LocalDateTime validStart) {
         this.validStart = validStart;
     }
 
-    public LocalDate getValidEnd() {
+    public LocalDateTime getValidEnd() {
         return validEnd;
     }
 
-    public void setValidEnd(LocalDate validEnd) {
+    public void setValidEnd(LocalDateTime validEnd) {
         this.validEnd = validEnd;
     }
 
-    public Integer getValidDays() {
-        return validDays;
+    public Integer getDurationValue() {
+        return durationValue;
     }
 
-    public void setValidDays(Integer validDays) {
-        this.validDays = validDays;
+    public void setDurationValue(Integer durationValue) {
+        this.durationValue = durationValue;
+    }
+
+    public String getDurationUnit() {
+        return durationUnit;
+    }
+
+    public void setDurationUnit(String durationUnit) {
+        this.durationUnit = durationUnit;
     }
 
     public Integer getDelayDays() {

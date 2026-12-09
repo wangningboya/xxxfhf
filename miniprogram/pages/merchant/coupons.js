@@ -25,6 +25,12 @@ const VALID_TYPES = [
   { key: 'FIXED', label: '固定起止日' },
 ];
 
+/** 时长单位。HOUR 是 v3.110 新开放的：小时制从领取那一刻起算，不做零点归零 */
+const DURATION_UNITS = [
+  { key: 'DAY', label: '天' },
+  { key: 'HOUR', label: '小时' },
+];
+
 const STATUS_FILTERS = [
   { key: '', label: '全部' },
   { key: 'DRAFT', label: '草稿' },
@@ -58,10 +64,68 @@ function centOf(text) {
   return Math.round(num * 100);
 }
 
+/** `2026-12-15T23:59:59` → { date: '2026-12-15', time: '23:59' }；缺值时用兜底时刻 */
+function splitDateTime(value, fallbackTime) {
+  if (!value) {
+    return { date: '', time: fallbackTime };
+  }
+  const text = String(value);
+  return { date: text.slice(0, 10), time: text.slice(11, 16) || fallbackTime };
+}
+
+/**
+ * 日期 + HH:mm → ISO 时刻串。
+ *
+ * **起点补 `:00`、终点补 `:59`**，不是随便定的：picker 只到分钟，若两端都补 `:00`，
+ * 一张「按天券」的终点会变成 `23:59:00`，前端判据 `HH:mm:ss === '23:59:59'` 当场失效，
+ * 卡片从「有效期至 12-15」变成「12-15 23:59 到期」—— 同一张券两种说法。
+ * 补 `:59` 同时符合「含该分钟」的直觉：15:00 截止就是 15:00:59 之前都能用。
+ */
+function joinDateTime(date, time, endOfMinute) {
+  if (!date) {
+    return null;
+  }
+  const hm = (time || (endOfMinute ? '23:59' : '00:00')).slice(0, 5);
+  return date + 'T' + hm + (endOfMinute ? ':59' : ':00');
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function fmtDateTime(d) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+    + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+
+/**
+ * 相对期券的终点预览：商家改 N 或单位时实时重算。
+ *
+ * 这是**唯一**能让「2 小时」与「2 天」一眼分得清的地方。按小时制的起点是「领取那一刻」，
+ * 页面拿不到真实领取时刻，用当前时间近似 —— 文案里写「约」，不假装精确到秒。
+ */
+function previewEnd(form) {
+  const unit = norm(form.durationUnit) || 'DAY';
+  const value = Number(form.durationValue);
+  if (!(value > 0)) {
+    return '';
+  }
+  const delay = Number(form.delayDays || 0);
+  const now = new Date();
+  if (unit === 'HOUR') {
+    const start = new Date(now.getTime() + delay * 86400000);
+    return '约 ' + fmtDateTime(new Date(start.getTime() + value * 3600 * 1000));
+  }
+  // DAY：起点归零到 (今天 + D) 的 00:00，终点 = 第 N 天 23:59:59
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + delay);
+  return fmtDateTime(new Date(start.getTime() + value * 86400000 - 1000));
+}
+
 Page({
   data: {
     modes: MODES,
     validTypes: VALID_TYPES,
+    durationUnits: DURATION_UNITS,
     statusFilters: STATUS_FILTERS,
     status: '',
     keyword: '',
@@ -144,27 +208,33 @@ Page({
     if (!row) {
       return;
     }
-    this.setData({
-      form: {
-        id: row.id,
-        name: row.name,
-        deductionMode: norm(row.deductionMode) || 'AMOUNT',
-        thresholdYuan: yuanOf(row.thresholdAmount),
-        discountYuan: yuanOf(row.discountAmount),
-        discountPercent: row.discountPercent ? String(row.discountPercent) : '',
-        maxDiscountYuan: yuanOf(row.maxDiscountAmount),
-        scopeType: norm(row.scopeType) || 'ALL',
-        validType: norm(row.validType) || 'RELATIVE',
-        validDays: row.validDays ? String(row.validDays) : '',
-        // 延迟天数缺失 = 领取即生效（v1.93 之前建的券全是这种）
-        delayDays: row.delayDays ? String(row.delayDays) : '0',
-        validStart: row.validStart || '',
-        validEnd: row.validEnd || '',
-        totalQty: row.totalQty ? String(row.totalQty) : '',
-        perUserLimit: row.perUserLimit ? String(row.perUserLimit) : '0',
-        remark: row.remark || '',
-      },
-    });
+    // 时刻拆成「日期 + 时分」两个 picker：小程序没有秒级选择器，秒由 joinDateTime 按端点补齐
+    const start = splitDateTime(row.validStart, '00:00');
+    const end = splitDateTime(row.validEnd, '23:59');
+    const form = {
+      id: row.id,
+      name: row.name,
+      deductionMode: norm(row.deductionMode) || 'AMOUNT',
+      thresholdYuan: yuanOf(row.thresholdAmount),
+      discountYuan: yuanOf(row.discountAmount),
+      discountPercent: row.discountPercent ? String(row.discountPercent) : '',
+      maxDiscountYuan: yuanOf(row.maxDiscountAmount),
+      scopeType: norm(row.scopeType) || 'ALL',
+      validType: norm(row.validType) || 'RELATIVE',
+      durationValue: row.durationValue ? String(row.durationValue) : '',
+      durationUnit: norm(row.durationUnit) || 'DAY',
+      // 延迟天数缺失 = 领取即生效（v1.93 之前建的券全是这种）
+      delayDays: row.delayDays ? String(row.delayDays) : '0',
+      validStart: start.date,
+      validStartTime: start.time,
+      validEnd: end.date,
+      validEndTime: end.time,
+      totalQty: row.totalQty ? String(row.totalQty) : '',
+      perUserLimit: row.perUserLimit ? String(row.perUserLimit) : '0',
+      remark: row.remark || '',
+    };
+    form.previewEnd = previewEnd(form);
+    this.setData({ form });
   },
 
   /** 弹层内点击不穿透到遮罩 */
@@ -179,6 +249,10 @@ Page({
     const field = e.currentTarget.dataset.field;
     const form = Object.assign({}, this.data.form);
     form[field] = e.detail.value;
+    if (field === 'durationValue' || field === 'delayDays') {
+      // 改 N 或延迟就重算终点：这是唯一能让「2 小时」和「2 天」一眼分得清的地方
+      form.previewEnd = previewEnd(form);
+    }
     this.setData({ form });
   },
 
@@ -194,7 +268,21 @@ Page({
     this.setData({ form });
   },
 
+  onPickUnit(e) {
+    const form = Object.assign({}, this.data.form);
+    form.durationUnit = e.currentTarget.dataset.key;
+    form.previewEnd = previewEnd(form);
+    this.setData({ form });
+  },
+
   onPickDate(e) {
+    const field = e.currentTarget.dataset.field;
+    const form = Object.assign({}, this.data.form);
+    form[field] = e.detail.value;
+    this.setData({ form });
+  },
+
+  onPickTime(e) {
     const field = e.currentTarget.dataset.field;
     const form = Object.assign({}, this.data.form);
     form[field] = e.detail.value;
@@ -224,9 +312,15 @@ Page({
       totalQty: form.totalQty ? Number(form.totalQty) : 0,
       perUserLimit: form.perUserLimit ? Number(form.perUserLimit) : 0,
       validType: form.validType,
-      validStart: form.validType === 'FIXED' ? form.validStart : null,
-      validEnd: form.validType === 'FIXED' ? form.validEnd : null,
-      validDays: form.validType === 'RELATIVE' ? Number(form.validDays) : null,
+      // FIXED：日期 + 时分拼成 ISO 时刻；起点补 :00、终点补 :59（见 joinDateTime）
+      validStart: form.validType === 'FIXED'
+        ? joinDateTime(form.validStart, form.validStartTime, false)
+        : null,
+      validEnd: form.validType === 'FIXED'
+        ? joinDateTime(form.validEnd, form.validEndTime, true)
+        : null,
+      durationValue: form.validType === 'RELATIVE' ? Number(form.durationValue) : null,
+      durationUnit: form.validType === 'RELATIVE' ? (norm(form.durationUnit) || 'DAY') : null,
       delayDays: form.validType === 'RELATIVE' ? Number(form.delayDays || 0) : null,
       // 本期只有手动发；字段留着，将来加自动发只是多几个取值
       grantType: 'MANUAL',

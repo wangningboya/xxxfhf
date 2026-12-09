@@ -294,7 +294,9 @@ class CouponCalcTest {
         @DisplayName("未生效：不可用、原因与过期分开，文案带生效日期")
         void notYet() {
             List<OrderItem> items = List.of(item(1L, "红烧肉饭", 2500, 1, "bento", 0));
-            LocalDateTime startAt = NOW.plusDays(2);
+            // 按天券的起点是「某天 00:00」，这里照实构造 —— 原来用 NOW.plusDays(2) 会同时带上 20:00，
+            // 那是以天券不会出现的形状，断言「12-09 才生效」只是碰巧对上
+            LocalDateTime startAt = NOW.toLocalDate().plusDays(2).atStartOfDay();
             CouponCalc.Result result = CouponCalc.evaluate(items, amountCoupon(2000, 300),
                     startAt, startAt.plusDays(5), NOW);
             assertThat(result.usable()).isFalse();
@@ -303,6 +305,20 @@ class CouponCalcTest {
             // 说「已过期」会让用户以为这张券废了、直接删掉
             assertThat(result.reason()).isNotEqualTo(CouponCalc.Reason.EXPIRED);
             assertThat(result.reasonText()).isEqualTo("12-09 才生效");
+        }
+
+        @Test
+        @DisplayName("未生效时刻带时分：小时券配了延迟，写「12-11 13:23 才生效」而不是「12-11 才生效」")
+        void notYetWithTimeOfDay() {
+            List<OrderItem> items = List.of(item(1L, "红烧肉饭", 2500, 1, "bento", 0));
+            // HOUR 券的起点 = 领取时刻 + D 天，保时分秒。只写日期的话，用户 12-11 一早就
+            // 打开小程序，看到的是一张「今天生效」却下不了单的券
+            LocalDateTime startAt = LocalDateTime.of(2026, 12, 11, 13, 23);
+            CouponCalc.Result result = CouponCalc.evaluate(items, amountCoupon(2000, 300),
+                    startAt, startAt.plusHours(2), NOW);
+
+            assertThat(result.reason()).isEqualTo(CouponCalc.Reason.NOT_YET);
+            assertThat(result.reasonText()).isEqualTo("12-11 13:23 才生效");
         }
 
         @Test
@@ -361,6 +377,34 @@ class CouponCalcTest {
             assertThat(CouponCalc.yuan(250)).isEqualTo("2.50");
             assertThat(CouponCalc.yuan(5)).isEqualTo("0.05");
             assertThat(CouponCalc.yuan(2000)).isEqualTo("20");
+        }
+
+        @Test
+        @DisplayName("起点文案：精度跟随数据 —— 零点只写日期，带时分则露到分")
+        void startText() {
+            // 按天券 / FIXED 券的起点都在零点，多写「00:00」只是噪音
+            assertThat(CouponCalc.startText(LocalDateTime.of(2026, 12, 10, 0, 0))).isEqualTo("12-10");
+            // HOUR 券配了延迟：起点保住领取时刻，只写日期会让用户以为当天零点就生效
+            assertThat(CouponCalc.startText(LocalDateTime.of(2026, 12, 11, 13, 23)))
+                    .isEqualTo("12-11 13:23");
+            // 一分不差地落在零点，仍按天写 —— 判的是值，不是「有没有秒」
+            assertThat(CouponCalc.startText(LocalDateTime.of(2026, 12, 11, 0, 0, 0)))
+                    .isEqualTo("12-11");
+            assertThat(CouponCalc.startText(null)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("终点文案：23:59:59 认作「按天券最后一天」，其余时刻露到分")
+        void endText() {
+            assertThat(CouponCalc.endText(LocalDateTime.of(2026, 12, 16, 23, 59, 59)))
+                    .isEqualTo("12-16");
+            // 2 小时券的终点：写成「12-09」读者会以为全天可用
+            assertThat(CouponCalc.endText(LocalDateTime.of(2026, 12, 9, 15, 23)))
+                    .isEqualTo("12-09 15:23");
+            // 差一秒就不是「按天券最后一天」了 —— 这正是 HOUR 券不能被截成日期的原因
+            assertThat(CouponCalc.endText(LocalDateTime.of(2026, 12, 9, 23, 59, 58)))
+                    .isEqualTo("12-09 23:59");
+            assertThat(CouponCalc.endText(null)).isEmpty();
         }
     }
 

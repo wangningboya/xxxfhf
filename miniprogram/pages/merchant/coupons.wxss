@@ -176,6 +176,28 @@
   line-height: 1.6;
 }
 
+/* 日期 + 时刻并排：两行分开会让商家以为只能选日期 */
+.form-time {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.form-time-input {
+  flex: 1;
+  min-width: 120rpx;
+}
+
+/* 算出来的终点预览：让「2 小时」和「2 天」在保存前就能分清（2.7.5） */
+.form-preview {
+  margin: -24rpx 0 40rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 8rpx;
+  background: #f7f8fa;
+  font-size: 22rpx;
+  color: #4a4a4a;
+}
+
 .field-btn {
   flex-shrink: 0;
   margin-left: 16rpx;

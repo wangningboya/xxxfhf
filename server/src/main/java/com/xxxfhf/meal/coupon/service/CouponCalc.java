@@ -7,6 +7,7 @@ import com.xxxfhf.meal.order.domain.OrderItem;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
@@ -30,8 +31,48 @@ public final class CouponCalc {
     private CouponCalc() {
     }
 
-    /** 「未生效」文案里的日期：只写月-日，与「我的券」卡片一致 */
+    /**
+     * 「未生效」文案里的时刻之一：只写月-日，与「我的券」卡片一致。
+     *
+     * <p>另一支 {@link #FULL_FMT} 露到分 —— 用哪个不由调用方决定，由**数据本身**决定，
+     * 见 {@link #startText}。同一个起点在四处文案里必须写成同一句话。
+     */
     private static final DateTimeFormatter NOT_YET_FMT = DateTimeFormatter.ofPattern("MM-dd");
+
+    /** 带时分的月-日。年不写：券的有效期不跨年，多写一个年份只是噪音 */
+    private static final DateTimeFormatter FULL_FMT = DateTimeFormatter.ofPattern("MM-dd HH:mm");
+
+    /**
+     * 起点时刻的可读形式：**精度跟随数据**。
+     *
+     * <p>按天券的起点永远是 `00:00`，写「12-10」就够了；`HOUR` 券配了延迟时，
+     * 起点是「领取时刻 + D 天」，会带时分 —— 这时只写「12-11」就是在骗人：
+     * 用户 12-11 一早打开小程序，看到的是一张「今天生效」却下不了单的券。
+     *
+     * <p>反过来说，判据只能看「这一列的值长什么样」，不能看「这张券是什么类型」——
+     * 后者要求调用方也懂有效期模型，四处调用迟早有一处忘了传。
+     */
+    static String startText(LocalDateTime start) {
+        if (start == null) {
+            return "";
+        }
+        return start.toLocalTime().equals(LocalTime.MIDNIGHT)
+                ? start.format(NOT_YET_FMT) : start.format(FULL_FMT);
+    }
+
+    /**
+     * 终点时刻的可读形式：`23:59:59` 认作「按天券的最后一天」，只写日期。
+     *
+     * <p>`HOUR` 券「2 小时」的终点一定不是 `23:59:59`（除非恰好撞上），所以它会露到分，
+     * 这正是要的效果：一张 13:23 领的 2 小时券，写成「12-09 至 12-09 可用」读者会以为全天可用。
+     */
+    static String endText(LocalDateTime end) {
+        if (end == null) {
+            return "";
+        }
+        return end.toLocalTime().equals(LocalTime.of(23, 59, 59))
+                ? end.format(NOT_YET_FMT) : end.format(FULL_FMT);
+    }
 
     /** 不可用原因。{@link #OK} 之外的几项都对应确认页上的一句人话 */
     public enum Reason {
@@ -64,7 +105,7 @@ public final class CouponCalc {
                 case EXPIRED -> "这张券已过期";
                 case NOT_YET -> notBefore == null
                         ? "这张券还没到生效日期"
-                        : notBefore.format(NOT_YET_FMT) + " 才生效";
+                        : startText(notBefore) + " 才生效";
                 case SCOPE_EMPTY -> "本单商品不适用于这张券";
                 case BELOW_THRESHOLD -> "还差 ¥" + yuan(shortfall) + " 可用";
             };
