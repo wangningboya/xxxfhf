@@ -42,17 +42,24 @@
     <view class="order-bar-tag {{orderBar.tagClass}}">{{orderBar.statusLabel}}</view>
   </view>
 
-  <!-- 店招：公告只在顶部通知栏显示一处，这里只留店名与欢迎语 -->
+  <!-- 店招：主题色渐变横幅（v3.102 方案 A）。横幅内有胶囊按钮；
+       底部独立大按钮保留（用户复核：横幅按钮太小不好点），两处同绑 onStartOrder -->
   <view class="hero">
+    <view class="hero-deco hero-deco-1"></view>
+    <view class="hero-deco hero-deco-2"></view>
     <view class="hero-name">{{shopName}}</view>
     <view class="hero-welcome">欢迎光临，今天想吃点什么</view>
+    <view
+      class="hero-btn {{loading ? 'hero-btn-disabled' : ''}}"
+      bindtap="onStartOrder"
+    >{{loading ? '加载中…' : '开始点餐'}}</view>
   </view>
 
   <!-- 明日菜单预览：横向滑动，字段与点餐页同口径；停业或空菜单不渲染 -->
   <view class="menu-preview" wx:if="{{previewItems.length}}">
     <view class="preview-head">
       <text class="preview-title">明日菜单（{{serveDate}}）</text>
-      <text class="preview-hint">点击查看详情</text>
+      <text class="preview-hint">左右滑动查看</text>
     </view>
     <scroll-view class="preview-scroll" scroll-x enhanced show-scrollbar="{{false}}">
       <view
@@ -111,6 +118,7 @@
     </view>
   </view>
 
+  <!-- 底部独立「开始点餐」大按钮：与横幅内胶囊按钮并存（v3.102 复核保留） -->
   <view class="start-btn {{loading ? 'start-btn-disabled' : ''}}" bindtap="onStartOrder">
     {{loading ? '加载中…' : '开始点餐'}}
   </view>
