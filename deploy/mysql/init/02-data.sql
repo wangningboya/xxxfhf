@@ -21,7 +21,7 @@ INSERT INTO `role` (`name`, `permissions`, `builtin`)
 VALUES ('商家',
         JSON_ARRAY(
                 'dish.manage', 'combo.manage', 'menu.manage',
-                'user.audit', 'user.view', 'user.delete', 'user.phone.view',
+                'user.audit', 'user.view', 'user.delete', 'user.demote', 'user.phone.view',
                 'region.manage', 'user.address',
                 'order.accept', 'order.view',
                 'prep.view', 'prep.export',

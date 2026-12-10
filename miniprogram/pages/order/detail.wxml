@@ -12,6 +12,10 @@
     </view>
   </view>
 
+  <!-- 付款时限（4.10）：与下单成功页同一句话，文案与判据都在 format.payHint。
+       份数已释放时这里不显示，由下面既有的「付款已超时」告警卡负责 -->
+  <view class="pay-hint pay-hint-{{payTone}}" wx:if="{{payText}}">{{payText}}</view>
+
   <view class="alert" wx:if="{{order.status === 'rejected' && order.rejectReason}}">
     <view class="alert-title">商家拒单</view>
     <view class="alert-desc">{{order.rejectReason}}</view>

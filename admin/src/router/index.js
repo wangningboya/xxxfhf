@@ -33,6 +33,14 @@ const routes = [
         meta: { title: '订单管理', perms: ['order.view', 'order.accept'] },
       },
       {
+        // 「用户订单」查询台（需求 4.29 / F-J19）。
+        // 与「订单管理」的区别只有排序与用途：这个按人查账、按下单时间倒序，
+        // 那个按排产队列（份数已释放置顶 + 待接单优先）。接口也是两个，不共用一个 sort 参数。
+        path: 'user-order',
+        component: () => import('../views/order/UserOrderList.vue'),
+        meta: { title: '用户订单', perms: ['order.view'] },
+      },
+      {
         path: 'user',
         component: () => import('../views/user/UserList.vue'),
         meta: { title: '用户管理', perms: ['user.audit', 'user.view'] },

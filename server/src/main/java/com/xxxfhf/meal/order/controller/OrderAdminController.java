@@ -70,6 +70,50 @@ public class OrderAdminController {
     }
 
     /**
+     * 「用户订单」查询台（`F-J19` / 需求 4.29）。
+     *
+     * <p>与 {@code /list} 的差别只有**排序**（查账流水 vs 排产队列），where 在 service 里
+     * 走同一个方法。所以这里没有 {@code sort} 参数 —— 有它的话，口径就由调用方决定了。
+     *
+     * <p>权限只要 {@code order.view}：这是纯查询。行内的接单 / 收款 / 同意取消
+     * 各自走原接口、各自校验原权限，不在这里放行。
+     */
+    @GetMapping("/user-list")
+    @RequirePerm(Perms.ORDER_VIEW)
+    public ApiResponse<PageResult<OrderAdminService.AdminOrderRow>> userList(
+            // v3.114 的 userId / keyword 已删除：核实过本接口只有「用户订单」一页在用，
+            // 前后端同版本发布。留着才是债 —— 两个互斥参数迟早有人同时传
+            @RequestParam(required = false) List<Long> userIds,
+            @RequestParam(required = false) String serveDateStart,
+            @RequestParam(required = false) String serveDateEnd,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String payStatus,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(PageResult.of(orderAdminService.userList(
+                userIds, serveDateStart, serveDateEnd, status, payStatus, page, pageSize)));
+    }
+
+    /**
+     * 「用户订单」的选人候选（v3.117 / 需求 4.29 / 决策 `D-54`）。
+     *
+     * <p>**列全量用户**（昵称 / 掩码手机号 / 订单数 / 最近下单日），`keyword` 只过滤候选。
+     * 不复用 {@code /admin/address/miniprogram/users}：那个要 {@code user.address} /
+     * {@code user.view}，本页只挂 {@code order.view}，只有看单权限的账号一点就 403。
+     *
+     * <p>挂 {@code order.view} 不放大权限：订单列表本来就返回用户昵称与掩码手机号，
+     * 这里只是把同一批字段换个入口列出，**手机号同样掩码**。
+     */
+    @GetMapping("/users")
+    @RequirePerm(Perms.ORDER_VIEW)
+    public ApiResponse<PageResult<OrderAdminService.UserPickerRow>> users(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(PageResult.of(orderAdminService.usersForPicker(keyword, page, pageSize)));
+    }
+
+    /**
      * 催收清单（v3.50 / 需求 4.21 / `F-F07`）：已出餐或已完成、但钱还没到的单。
      *
      * <p>单独一个接口而不是给 {@code /list} 再加参数：它的排序是「供餐日升序，欠得最久的在前」，

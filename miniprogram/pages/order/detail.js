@@ -1,6 +1,6 @@
 const app = getApp();
 const { request } = require('../../utils/request');
-const { yuan, timeLabel } = require('../../utils/format');
+const { yuan, timeLabel, payHint } = require('../../utils/format');
 const dict = require('../../utils/dict');
 const payMethod = require('../../utils/pay-method');
 
@@ -21,6 +21,9 @@ Page({
     shopPhone: '',
     /** 退款信息：待退款/已退款时才有，其它状态为 null（整块不渲染） */
     refundInfo: null,
+    /** 顶部付款提示（4.10）：文案与配色都由 format.payHint 一处给出 */
+    payText: '',
+    payTone: '',
   },
 
   onLoad(options) {
@@ -31,8 +34,15 @@ Page({
     this.load();
   },
 
-  load() {
+  load(done) {
+    // 下拉刷新要在请求真正结束后才收起转圈：提前 stop 会让「拉了但没变化」看着像卡住
+    const finish = () => {
+      if (typeof done === 'function') {
+        done();
+      }
+    };
     if (!this.data.orderId) {
+      finish();
       return;
     }
     app.loadConfig().then((config) => {
@@ -66,10 +76,15 @@ Page({
         const isRefunded = order.payStatus === 'refunded';
         const isRefunding = order.payStatus === 'refunding';
         const refundAmount = order.refundAmount == null ? order.totalAmount : order.refundAmount;
+        // 顶部付款提示（4.10）：判据也在 payHint 里 —— 份数已释放时它返回空，
+        // 让下面那张既有的「付款已超时」告警卡说话，不两句话讲同一个事实
+        const hint = payHint(order);
 
         this.setData({
           order,
           lines,
+          payText: hint.text,
+          payTone: hint.tone,
           // 券名由服务端反查（订单不存券名快照，券名会改）；
           // 只有真用了券才有值，null 时前端整块不渲染
           couponName: order.couponName || '',
@@ -106,7 +121,19 @@ Page({
       })
       .catch((err) => {
         app.toastError(err);
-      });
+      })
+      .then(finish);
+  },
+
+  /**
+   * 下拉刷新（`F-E12`）。
+   *
+   * 只做下拉、**不做自动轮询** —— 用户明确只要这个。等接单、等出餐时
+   * 原来只能退出重进，与「我的订单」列表的行为也不一致（那边一直有下拉）。
+   * 口径与列表页相同：`load(done)` → 请求结束 → 收起。
+   */
+  onPullDownRefresh() {
+    this.load(() => wx.stopPullDownRefresh());
   },
 
   /**

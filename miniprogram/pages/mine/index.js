@@ -116,7 +116,8 @@ Page({
     // 昵称属于个人信息，第一次填写前要先让用户看明白收集用途
     privacy.ensureAgreed().then((ok) => {
       if (!ok) {
-        wx.showToast({ title: '需要先同意用户协议才能填写昵称，你可以先逛逛', icon: 'none' });
+        // 同上：这是隐私政策的闸门，不是另一份协议
+        wx.showToast({ title: '需要先同意隐私政策才能填写昵称，你可以先逛逛', icon: 'none' });
         return;
       }
       this.clearNickWait();

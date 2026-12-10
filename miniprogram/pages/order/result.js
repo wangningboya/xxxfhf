@@ -1,6 +1,6 @@
 const app = getApp();
 const { request } = require('../../utils/request');
-const { yuan } = require('../../utils/format');
+const { yuan, payHint } = require('../../utils/format');
 const payMethod = require('../../utils/pay-method');
 
 Page({
@@ -10,6 +10,9 @@ Page({
     totalText: '0.00',
     claiming: false,
     claimed: false,
+    /** 顶部付款提示（4.10）：文案与配色都由 format.payHint 一处给出 */
+    payText: '',
+    payTone: '',
     /** 自取点与商家电话：自取单必须告诉用户去哪取，电话用于要收款账号 */
     shopAddress: '',
     shopPhone: '',
@@ -39,10 +42,13 @@ Page({
     });
     request({ url: '/order/detail?orderId=' + this.data.orderId })
       .then((order) => {
+        const hint = payHint(order);
         this.setData({
           order,
           totalText: yuan(order.totalAmount),
           claimed: order.payStatus === 'claimed' || order.payStatus === 'paid',
+          payText: hint.text,
+          payTone: hint.tone,
         });
       })
       .catch((err) => {
@@ -73,7 +79,9 @@ Page({
         });
       })
       .then((order) => {
-        this.setData({ order, claimed: true });
+        // 点完按钮收款状态变成 claimed，服务端不再给 payDeadline，这一行要跟着换说法
+        const hint = payHint(order);
+        this.setData({ order, claimed: true, payText: hint.text, payTone: hint.tone });
         wx.showToast({ title: '已告诉商家', icon: 'success' });
       })
       .catch((err) => {

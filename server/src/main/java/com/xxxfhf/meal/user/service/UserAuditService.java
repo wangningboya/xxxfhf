@@ -329,7 +329,7 @@ public class UserAuditService {
      * 小程序「我的」页宫格自然出现商家工作台入口。
      *
      * <p>审核状态一律置为 approved：商家账号不走群成员审核流程，
-     * 之前停在 pending / rejected / disabled 都不构成障碍。本期不提供「取消商家」。
+     * 之前停在 pending / rejected / disabled 都不构成障碍。反向动作见 {@link #demote}（v3.115）。
      *
      * @param username    后台登录账号，2 ~ 64 字符，全库唯一（uk_user_username）
      * @param rawPassword 明文密码，6 ~ 64 位，入库前 BCrypt 加密
@@ -377,6 +377,76 @@ public class UserAuditService {
         auditService.record(AuditActions.TABLE_USER, userId, AuditActions.USER_PROMOTE,
                 "指定为商家：" + display(user) + "｜后台账号：" + account
                         + "｜角色 " + roles.size() + " 个（" + label(from) + " → 商家）");
+    }
+
+    /**
+     * 踢出商家（需求 4.17 / v3.115）：把商家账号**就地降级回微信顾客**。
+     *
+     * <p>「指定为商家」的反向动作，同一条 user 记录只改类型，<b>不删任何业务数据</b> ——
+     * openid / 昵称 / 头像 / 手机号 / 历史订单 / 收货地址全部保留，他立刻恢复成能正常下单的顾客；
+     * 要重新当商家，再走一次「指定为商家」即可。
+     *
+     * <p>三条硬约束：
+     * <ul>
+     *   <li><b>不能踢自己</b>：与「分配角色」的防自锁同一口径，前端也不渲染自己那一行的按钮。</li>
+     *   <li><b>没有 openid 的账号一律拒踢</b>：初始化 {@code admin} 这类账密账号踢完既不能微信登录、
+     *       也没有后台密码，等于没有任何登录入口。要收它的权限请用「分配角色」。</li>
+     *   <li><b>不动 {@code token_version}</b>：降级不是踢下线 —— 他作为顾客还要用同一个令牌继续下单。
+     *       后台权限靠 {@code AuthInterceptor} 每次请求读库即时失效，不需要让令牌作废；
+     *       这里 +1 会把人丢回登录流程，看着像「账号被删了」。</li>
+     * </ul>
+     *
+     * <p>清字段必须走 {@code lambdaUpdate().set(...)}：MyBatis-Plus 默认 NOT_NULL 更新策略会跳过 null，
+     * 用 {@code updateById} 写完还是原账号（密码还在，后台照样登得进）。
+     *
+     * @param operatorId 操作人，不能等于目标
+     * @param userId     被踢的商家账号
+     */
+    @Transactional
+    public void demote(Long operatorId, Long userId) {
+        if (userId == null) {
+            throw BizException.param("缺少用户 ID");
+        }
+        if (userId.equals(operatorId)) {
+            throw BizException.param("不能踢出自己");
+        }
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            throw BizException.notFound("账号不存在");
+        }
+        if (!UserType.MERCHANT.equals(user.getUserType())) {
+            throw BizException.param("只有商家账号可以踢出");
+        }
+        if (user.getOpenid() == null || user.getOpenid().isBlank()) {
+            // 踢完没有任何登录入口：既不能微信登录，后台密码也被清了
+            throw BizException.param("该账号没有微信身份，踢出后无法登录；要收回权限请用分配角色");
+        }
+
+        String account = user.getUsername();
+        int roleCount = user.getRoleIds() == null ? 0 : user.getRoleIds().size();
+        LocalDateTime now = LocalDateTime.now();
+        userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                .set(User::getUserType, UserType.CUSTOMER)
+                .set(User::getUsername, null)
+                .set(User::getPasswordHash, null)
+                // 空数组而不是 NULL：roleIds 是 JSON 列，两类账号的默认值保持一致，读出来不会是 null。
+                // 必须带 JSON_TYPE_HANDLER：wrapper 的 set 不走实体字段上的 typeHandler，
+                // 漏了它 List.of() 会被驱动按 binary 传，MySQL 报「Cannot create a JSON value ... 'binary'」
+                .set(User::getRoleIds, List.of(), User.JSON_TYPE_HANDLER)
+                .set(User::getLockUntil, null)
+                .set(User::getLoginFailCount, 0)
+                // 原审核状态在升级时已被覆盖、不可恢复，一律置已通过：他要继续当顾客下单，不该卡在审核链里
+                .set(User::getAuditStatus, AuditStatus.APPROVED)
+                .set(User::getRejectReason, null)
+                .set(User::getApprovedAt, now)
+                .eq(User::getId, userId));
+        log.info("踢出商家 userId={} username={} 角色数={} 操作人={}",
+                userId, account, roleCount, operatorId);
+
+        auditService.record(AuditActions.TABLE_USER, userId, AuditActions.USER_DEMOTE,
+                "踢出商家：" + display(user) + "｜原后台账号："
+                        + (account == null || account.isBlank() ? "空" : account)
+                        + "｜原角色 " + roleCount + " 个（商家 → 已通过顾客；密码与角色清空，微信身份与订单保留）");
     }
 
     /**

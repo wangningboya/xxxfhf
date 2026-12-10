@@ -48,6 +48,8 @@ public class RoleService {
             new PermissionItem(Perms.USER_AUDIT, "用户审核", "审核用户准入、禁用用户", false),
             new PermissionItem(Perms.USER_VIEW, "用户查看", "只读查看用户列表与审核状态，不能通过 / 驳回", true),
             new PermissionItem(Perms.USER_DELETE, "删除用户", "物理删除用户（含名下地址），不可撤销，与「停用」是两回事", false),
+            new PermissionItem(Perms.USER_DEMOTE, "踢出商家",
+                    "把商家账号降级回微信顾客（清后台账号、密码与角色），收回权限的破坏性动作", false),
             new PermissionItem(Perms.USER_PHONE_VIEW, "查看完整手机号", "把某个用户的掩码还原成完整号码，每次查看记操作记录", false),
             new PermissionItem(Perms.REGION_MANAGE, "区域管理", "区域新增、改名、排序、停用", false),
             new PermissionItem(Perms.USER_ADDRESS, "地址维护", "维护用户收货地址（含区域归属）", false),
@@ -240,7 +242,8 @@ public class RoleService {
             rows.add(new AccountRow(user.getId(), user.getUsername(), display,
                     ids, names, user.getAuditStatus(), user.getCreatedAt(),
                     locked ? user.getLockUntil() : null,
-                    locked ? 0 : (user.getLoginFailCount() == null ? 0 : user.getLoginFailCount())));
+                    locked ? 0 : (user.getLoginFailCount() == null ? 0 : user.getLoginFailCount()),
+                    user.getOpenid() != null && !user.getOpenid().isBlank()));
         }
         return rows;
     }
@@ -372,6 +375,13 @@ public class RoleService {
                              /** 锁定截止时间；未锁定为 null（过期的锁不出现在响应里） */
                              java.time.LocalDateTime lockedUntil,
                              /** 当前连续失败次数（未锁定时有意义，下次失败即累计） */
-                             int loginFailCount) {
+                             int loginFailCount,
+                             /**
+                              * 是否绑定了微信 openid（v3.118）。
+                              *
+                              * <p>只给布尔值，不给 openid 本身：后台列表用不到那个串，透出去只是多一个可被拼走的标识。
+                              * 「踢出商家」靠它决定按钮显隐 —— 没有微信身份的账号踢完就没有任何登录入口，服务端会拒踢。
+                              */
+                             boolean hasOpenid) {
     }
 }

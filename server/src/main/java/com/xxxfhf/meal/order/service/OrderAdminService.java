@@ -138,33 +138,193 @@ public class OrderAdminService {
         Page<Order> pager = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 100));
 
         String kw = keyword == null ? "" : keyword.trim();
-        List<Long> matchedUserIds = new ArrayList<>();
-        if (!kw.isEmpty()) {
-            // 订单表没有用户昵称，先按昵称 / 手机号查出用户 ID 再筛订单
-            List<User> users = userMapper.selectList(Wrappers.<User>lambdaQuery()
-                    .select(User::getId)
-                    .and(w -> w.like(User::getNickName, kw).or().like(User::getPhone, kw)));
-            if (users.isEmpty()) {
-                Page<AdminOrderRow> empty = new Page<>(pager.getCurrent(), pager.getSize(), 0);
-                empty.setRecords(List.of());
-                return empty;
-            }
-            users.forEach(u -> matchedUserIds.add(u.getId()));
+        List<Long> matchedUserIds = userIdsOf(kw);
+        // 关键词非空但没人命中时必须直接给空页：把空集合交给 `.in()` 会被跳过，
+        // 于是「搜一个不存在的名字」会列出所有人的单 —— 与「不限」正好相反
+        if (!kw.isEmpty() && matchedUserIds.isEmpty()) {
+            return emptyPage(page, pageSize);
         }
 
-        IPage<Order> result = orderMapper.selectPage(pager, Wrappers.<Order>lambdaQuery()
-                .eq(serveDate != null, Order::getServeDate, serveDate)
-                .eq(status != null && !status.isBlank(), Order::getStatus, status)
-                .eq(payStatus != null && !payStatus.isBlank(), Order::getPayStatus, payStatus)
-                .eq(Boolean.TRUE.equals(cancelRequested), Order::getCancelRequested, true)
-                .in(!matchedUserIds.isEmpty(), Order::getUserId, matchedUserIds)
-                .last("ORDER BY stock_released DESC, "
-                        + "FIELD(status, 'pending_accept', 'accepted', 'ready', "
-                        + "'completed', 'cancelled', 'rejected'), created_at DESC"));
+        IPage<Order> result = orderMapper.selectPage(pager,
+                filterWrapper(status, payStatus, cancelRequested, serveDate, serveDate, null, matchedUserIds)
+                        .last("ORDER BY stock_released DESC, "
+                                + "FIELD(status, 'pending_accept', 'accepted', 'ready', "
+                                + "'completed', 'cancelled', 'rejected'), created_at DESC"));
 
         Page<AdminOrderRow> mapped = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
         mapped.setRecords(toRows(result.getRecords()));
         return mapped;
+    }
+
+    /**
+     * 「用户订单」查询台（`F-J19` / 需求 4.29）。
+     *
+     * <p>与 {@link #list} 的分工是**排序**，不是筛选：那个回答「今天这一批先处理哪几单」
+     * （份数已释放置顶 + 待接单优先），这个回答「这个人以前都点了什么、付没付」
+     * （下单时间倒序）。所以 where 走同一个 {@link #filterWrapper}，
+     * **不要给它加 `sort` 参数** —— 那等于让调用方决定显示口径，漏传一次就静默拿到一个
+     * 难读但不报错的顺序（与 v3.96 给 `/admin/user/list` 加 `includeMerchant` 同类）。
+     *
+     * @param userIds **多选**（v3.117），空或 null 为不限。
+     *                由「用户选择弹框」产生，本接口**不接关键词** —— 选人只在一个地方发生。
+     *                <p>v3.114 的 `userId` / `keyword` 两个参数已删除（不是保留）：核实过
+     *                本方法与 `/admin/order/user-list` 都只有「用户订单」这一页在用
+     *                （生产调用点仅 `OrderAdminController` 一处），前后端同版本发布，
+     *                不存在「旧前端还在传」的情况。留着才是债：两个互斥参数迟早有人同时传
+     * @param startRaw 供餐日起，闭区间，可空。**按供餐日不按下单日**：本项目其余统计
+     *                （经营分析、对账）都按供餐日，两套口径必然对不上
+     */
+    public IPage<AdminOrderRow> userList(List<Long> userIds, String startRaw, String endRaw,
+                                         String status, String payStatus, int page, int pageSize) {
+        LocalDate start = DateParam.parse(startRaw, "供餐日起");
+        LocalDate end = DateParam.parse(endRaw, "供餐日止");
+        if (start != null && end != null && start.isAfter(end)) {
+            // 直接拦住：起止颠倒会返回空列表，操作人只会以为「这段时间没单」
+            throw BizException.param("供餐日起不能晚于止");
+        }
+        // 空集合交给 in() 会被跳过，正好等于「不限」—— 选中的人一定来自候选列表，
+        // 不存在「传了却命中 0 人」这种需要单独判空页的情况（那是关键词反查才有的）
+        List<Long> ids = userIds == null ? List.of() : userIds.stream().distinct().toList();
+        Page<Order> pager = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 100));
+        IPage<Order> result = orderMapper.selectPage(pager,
+                filterWrapper(status, payStatus, null, start, end, null, ids)
+                        .last("ORDER BY created_at DESC"));
+
+        Page<AdminOrderRow> mapped = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
+        mapped.setRecords(toRows(result.getRecords()));
+        return mapped;
+    }
+
+    /**
+     * 「用户订单」的选人候选（v3.117 / 需求 4.29 / 决策 `D-54`）。
+     *
+     * <p>**列全量用户，不只列下过单的**：v3.116 只列下过单的人，被用户否掉了 ——
+     * 那一版把候选范围当成性能问题来设计，而操作人要的是「找得到人」。
+     * 没下过单的人选出来是一张空表，但那张空表本身就是答案（「这人确实没订过」）。
+     *
+     * <p>**为什么自己开接口，不复用 `/admin/address/miniprogram/users`**：那个要
+     * `user.address` / `user.view`，本页只挂 `order.view`，只有看单权限的账号一点就 403。
+     * 本接口挂在 `order.view` 上并不放大权限：订单列表本来就带着用户昵称与掩码手机号
+     * （{@link #toRows}），这里只是把同一批字段换个入口列出，**手机号同样掩码**。
+     *
+     * <p>`keyword` 只过滤候选列表（空 = 不筛），**它不是订单筛选条件** ——
+     * 传空返回第一页人，不会退化成「查全单」。
+     *
+     * @return 每行带订单数与最近下单日：昵称会重名、手机号只记得尾号时，
+     *         这两个数才是认人的依据（「一次订 20 份那个」）
+     */
+    public IPage<UserPickerRow> usersForPicker(String keyword, int page, int pageSize) {
+        String kw = keyword == null ? "" : keyword.trim();
+        Page<User> pager = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 50));
+        IPage<User> users = userMapper.selectPage(pager, Wrappers.<User>lambdaQuery()
+                .select(User::getId, User::getNickName, User::getPhone, User::getUserType)
+                .and(!kw.isEmpty(), w -> w.like(User::getNickName, kw).or().like(User::getPhone, kw))
+                // 按 id 倒序而不是 createdAt：老数据的 createdAt 可能为空，
+                // 空值在 DESC 里位置由数据库决定，翻页会出现「同一人出现两次」
+                .orderByDesc(User::getId));
+
+        List<Long> ids = users.getRecords().stream().map(User::getId).toList();
+        Map<Long, Long> counts = new HashMap<>();
+        Map<Long, String> lastAt = new HashMap<>();
+        if (!ids.isEmpty()) {
+            // 只对当前页这 20 人聚合一次：全表 group by 会随用户数线性变慢，
+            // 而候选列表只需要「这一页的人各订过几单」
+            List<Map<String, Object>> stats = orderMapper.selectMaps(Wrappers.<Order>query()
+                    .select("user_id AS uid", "COUNT(*) AS cnt",
+                            "DATE_FORMAT(MAX(created_at), '%Y-%m-%d %H:%i') AS last_at")
+                    .in("user_id", ids)
+                    .groupBy("user_id"));
+            for (Map<String, Object> row : stats) {
+                Long uid = longOf(pick(row, "uid"));
+                if (uid == null) {
+                    continue;
+                }
+                Long cnt = longOf(pick(row, "cnt"));
+                counts.put(uid, cnt == null ? 0L : cnt);
+                Object at = pick(row, "last_at");
+                if (at != null) {
+                    lastAt.put(uid, String.valueOf(at));
+                }
+            }
+        }
+
+        List<UserPickerRow> rows = new ArrayList<>(users.getRecords().size());
+        for (User user : users.getRecords()) {
+            rows.add(new UserPickerRow(user.getId(), user.getNickName(),
+                    MaskUtil.phoneShort(user.getPhone()), user.getUserType(),
+                    counts.getOrDefault(user.getId(), 0L), lastAt.get(user.getId())));
+        }
+        Page<UserPickerRow> mapped = new Page<>(users.getCurrent(), users.getSize(), users.getTotal());
+        mapped.setRecords(rows);
+        return mapped;
+    }
+
+    /** 选人候选项。`orderCount` 为 0 也有意义：这人确实没订过，不是「没查到」 */
+    public record UserPickerRow(Long id, String nickName, String phone, String userType,
+                                long orderCount, String lastOrderAt) {
+    }
+
+    /** 聚合结果取列：MySQL 返回别名原样，但换库 / 换驱动时大小写会变，别写死 */
+    private static Object pick(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        if (value != null) {
+            return value;
+        }
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(key)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static Long longOf(Object value) {
+        return value instanceof Number n ? n.longValue() : null;
+    }
+
+    /**
+     * 关键词 → 命中的用户 id。订单表没有昵称与手机号，只能先查用户再筛订单。
+     *
+     * <p>**空串返回空集合，但「不限」和「命中 0 人」是两件事**：调用方必须先用
+     * {@code keyword.isEmpty()} 区分，否则「搜一个不存在的名字」会退化成查全表。
+     */
+    private List<Long> userIdsOf(String keyword) {
+        String kw = keyword == null ? "" : keyword.trim();
+        if (kw.isEmpty()) {
+            return List.of();
+        }
+        List<User> users = userMapper.selectList(Wrappers.<User>lambdaQuery()
+                .select(User::getId)
+                .and(w -> w.like(User::getNickName, kw).or().like(User::getPhone, kw)));
+        return users.stream().map(User::getId).toList();
+    }
+
+    /** 关键词没命中任何人时的空页（保留分页元数据，前端页码不跳） */
+    private <T> Page<T> emptyPage(int page, int pageSize) {
+        Page<T> empty = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 100), 0);
+        empty.setRecords(List.of());
+        return empty;
+    }
+
+    /**
+     * 两个订单查询台**共用**的 where 构造。
+     *
+     * <p>只含筛选、**不含排序**：筛什么可以共，怎么排不能共。两套 SQL 各写一遍，
+     * 早晚有一边加了筛选条件另一边没加 —— 那是「同一批单在两个页面数量不同」的来源。
+     *
+     * @param matchedUserIds 关键词命中用户后收窄的 id 集合；空表示不按关键词筛
+     */
+    private com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Order> filterWrapper(
+            String status, String payStatus, Boolean cancelRequested,
+            LocalDate serveDateStart, LocalDate serveDateEnd, Long userId, List<Long> matchedUserIds) {
+        return Wrappers.<Order>lambdaQuery()
+                .eq(status != null && !status.isBlank(), Order::getStatus, status)
+                .eq(payStatus != null && !payStatus.isBlank(), Order::getPayStatus, payStatus)
+                .eq(Boolean.TRUE.equals(cancelRequested), Order::getCancelRequested, true)
+                .ge(serveDateStart != null, Order::getServeDate, serveDateStart)
+                .le(serveDateEnd != null, Order::getServeDate, serveDateEnd)
+                .eq(userId != null, Order::getUserId, userId)
+                .in(!matchedUserIds.isEmpty(), Order::getUserId, matchedUserIds);
     }
 
     /**

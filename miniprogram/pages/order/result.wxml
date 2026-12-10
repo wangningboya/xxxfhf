@@ -4,6 +4,10 @@
     <view class="hero-desc">请按页面说明完成付款，付好后点一下「我已完成付款」</view>
   </view>
 
+  <!-- 付款时限（4.10）：文案由 format.payHint 一处给出，时刻由服务端算好下发。
+       前端不自己加 30 分钟 —— 释放分钟数是内部参数，后台一改就会撒谎 -->
+  <view class="pay-hint pay-hint-{{payTone}}" wx:if="{{payText}}">{{payText}}</view>
+
   <view class="card" wx:if="{{order}}">
     <view class="row">
       <text class="row-label">订单号</text>

@@ -102,6 +102,8 @@ const MENU_GROUPS = [
       // 不写 perm：canSee 走 has(undefined) 返回 true，任何登录账号都能看到自己的消息
       { path: '/message', title: '消息通知' },
       { path: '/order', title: '订单管理', perms: ['order.view', 'order.accept'] },
+      // 用户订单：以「人」为主体的查询台，按供餐日区间 + 关键词查，按下单时间倒序
+      { path: '/user-order', title: '用户订单', perm: 'order.view' },
       { path: '/user', title: '用户管理', perms: ['user.audit', 'user.view'] },
       { path: '/address', title: '地址维护', perm: 'user.address' },
       { path: '/region', title: '区域管理', perm: 'region.manage' },

@@ -63,6 +63,8 @@ public final class AuditActions {
     public static final String USER_DELETE = "user.delete";
     /** 指定为商家：把已有微信顾客就地升级为商家账号（需求 4.17），一次记录写明新账号 */
     public static final String USER_PROMOTE = "user.promote";
+    /** 踢出商家：把商家账号就地降级回微信顾客（v3.115），记录里写明原后台账号与角色数，不含密码 */
+    public static final String USER_DEMOTE = "user.demote";
     public static final String USER_PHONE = "user.phone";
     /** 查看完整手机号：只读动作，记下来是为了「谁看过谁的号」可追溯 */
     public static final String USER_PHONE_VIEW = "user.phone.view";

@@ -26,7 +26,8 @@ import java.util.List;
  * 用户审核（商家端）。小程序商家页与网页后台共用这一套接口。
  *
  * 权限分工：列表只读用 user.view，通过 / 驳回 / 停用 / 改手机号 / 指定为商家用 user.audit，
- * 物理删除用单独拆出来的 user.delete（不可撤销，不该跟日常审核混一个权限）。
+ * 物理删除用单独拆出来的 user.delete（不可撤销，不该跟日常审核混一个权限），
+ * 踢出商家用 user.demote（收回权限，与授予分开）。
  */
 @RestController
 @RequestMapping("/admin/user")
@@ -96,6 +97,20 @@ public class UserAdminController {
     }
 
     /**
+     * 踢出商家（需求 4.17 / v3.115）：把商家账号就地降级回微信顾客。
+     *
+     * <p>挂单独拆出来的 user.demote：降级是收回权限的破坏性动作，与「指定为商家」的 user.audit 分开授予。
+     * <p>三种情况服务端直接拒：踢自己（400）、目标不是商家（400）、账号没有微信身份（400，
+     * 踢完没有任何登录入口）—— 前端不渲染按钮只是体验，边界在这里。
+     */
+    @PostMapping("/demote")
+    @RequirePerm(Perms.USER_DEMOTE)
+    public ApiResponse<Void> demote(@Valid @RequestBody DemoteRequest request) {
+        userAuditService.demote(UserContext.userId(), request.userId());
+        return ApiResponse.ok();
+    }
+
+    /**
      * 重置商家账号密码（v1.53 / `F-J12`）。挂 user.audit：能管账号的人才能改口令。
      *
      * <p>明文只在请求体里存在一次，服务端算完 BCrypt 就丢；响应不带任何密码信息。
@@ -148,6 +163,9 @@ public class UserAdminController {
     }
 
     public record DeleteRequest(@NotNull(message = "缺少用户 ID") Long userId) {
+    }
+
+    public record DemoteRequest(@NotNull(message = "缺少用户 ID") Long userId) {
     }
 
     public record PhoneRequest(

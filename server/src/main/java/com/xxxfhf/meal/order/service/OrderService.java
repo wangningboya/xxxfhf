@@ -1192,6 +1192,16 @@ public class OrderService {
     OrderView toView(Order order) {
         String status = order.getStatus();
         String payStatus = order.getPayStatus();
+        // 付款时限（4.21）：判据与释放任务的 SQL 一一对应，只在这里「算出来给人看」。
+        // 已释放份数的单不再给值 —— 它仍是 pending_accept + unpaid，但份数已经没了，
+        // 再说「请在 X 前付款」是骗人；那种单前端显示既有的「付款已超时」。
+        LocalDateTime payDeadline = null;
+        if (!Boolean.TRUE.equals(order.getStockReleased())
+                && order.getCreatedAt() != null
+                && OrderQuery.prepayReleasable(status, payStatus)) {
+            int minutes = Math.max(1, configService.getInt(ConfigKey.PREPAY_RELEASE_MINUTES, 30));
+            payDeadline = order.getCreatedAt().plusMinutes(minutes);
+        }
         // 中文名与配色优先取字典：商家改个说法不用发版。
         // 字典缺项时回退到代码里的静态标签，绝不出现空标签。
         // ready 例外：一个状态两种叫法（自取「待取餐」、配送「配送中」），
@@ -1236,7 +1246,8 @@ public class OrderService {
                 // 券名只在真用了券时才查（discountAmount > 0）：绝大多数订单不用券，
                 // 列表页 20 行本该一次查询都不多花
                 order.discountOrZero() > 0 ? couponService.nameOfOrder(order.getId()) : null,
-                order.getReceivedAmount());
+                order.getReceivedAmount(),
+                payDeadline);
     }
 
     /** 退款方式中文名；未退款（null）返回 null，让前端根本不渲染这一项而不是显示空值 */
@@ -1335,7 +1346,19 @@ public class OrderService {
                              *                       前端显示「应收」用 totalAmount
                              */
                             Integer discountAmount, Integer originalAmount, String couponName,
-                            Integer receivedAmount) {
+                            Integer receivedAmount,
+                            /**
+                             * 付款时限（4.21 / `F-D14`）：`created_at + 释放分钟数`，**不落库**。
+                             *
+                             * <p>只在「仍会因超时释放份数」时给值 —— `pending_accept` + `unpaid` +
+                             * `stock_released = false`，其余一律 null，前端整行不渲染。
+                             * 判据复用 {@link OrderQuery#prepayReleasable}，与释放任务的 SQL 同一口径：
+                             * 两处各写一遍，早晚一边加了状态另一边没加。
+                             *
+                             * <p>现算而不是读列，是因为它只是投影 —— 商家把 30 分钟改成 10 分钟，
+                             * 页面必须跟着变，否则页面说「19:00 前」而任务在 18:40 就释放了。
+                             */
+                            LocalDateTime payDeadline) {
     }
 
     /** 供备菜统计等场景复用的明细行（避免各处再解一次 JSON）。 */

@@ -22,6 +22,21 @@ import java.util.List;
 @TableName(value = "`user`", autoResultMap = true)
 public class User {
 
+    /**
+     * 用 wrapper 写 JSON 列时必须带上的映射串，用法：
+     * {@code Wrappers.lambdaUpdate().set(User::getRoleIds, value, User.JSON_TYPE_HANDLER)}。
+     *
+     * <p>实体字段上的 {@code @TableField(typeHandler = ...)} 只管 {@code insert} /
+     * {@code update(entity, ...)}；{@code set(column, value)} 走的是「值 → Object →
+     * UnknownTypeHandler」那条路，**不认实体上的 typeHandler**。漏了它，{@code List.of()}
+     * 会被驱动按 binary 传，MySQL 当场报
+     * {@code Cannot create a JSON value from a string with CHARACTER SET 'binary'}。
+     *
+     * <p>与 {@code Order.JSON_TYPE_HANDLER} 是同一个写法（那边 2026-12 踩过同类问题）。
+     */
+    public static final String JSON_TYPE_HANDLER =
+            "typeHandler=com.baomidou.mybatisplus.extension.handlers.Jackson3TypeHandler";
+
     @TableId(type = IdType.AUTO)
     private Long id;
 

@@ -203,14 +203,23 @@
           <el-table-column label="创建时间" width="160">
             <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="170" fixed="right">
+          <el-table-column label="操作" width="240" fixed="right">
             <template #default="{ row }">
               <template v-if="auth.has('user.audit')">
                 <el-button link type="primary" @click="openAssign(row)">分配角色</el-button>
                 <!-- 改密：这套系统没有短信通道，忘了密码只能由有 user.audit 的人重置 -->
                 <el-button link type="primary" @click="openPassword(row)">改密</el-button>
               </template>
-              <span v-else class="muted">只读</span>
+              <!-- 踢出商家：单独拆 user.demote，与「分配角色」不共用权限域（收回权限 ≠ 日常管理） -->
+              <el-button
+                v-if="auth.has('user.demote') && canDemote(row)"
+                link
+                type="danger"
+                @click="onDemote(row)"
+              >
+                踢出商家
+              </el-button>
+              <span v-if="!auth.has('user.audit') && !auth.has('user.demote')" class="muted">只读</span>
             </template>
           </el-table-column>
         </el-table>
@@ -1104,6 +1113,39 @@ function onSubmitPassword() {
     .finally(() => {
       passwordSaving.value = false;
     });
+}
+
+/* ---------------- 踢出商家（v3.115） ---------------- */
+
+/**
+ * 按钮显隐与服务端同一口径的两条前置：不是自己、且账号绑了微信。
+ * 没有 openid 的账密账号（初始化 admin）踢完既不能微信登录、也没有后台密码，服务端会拒踢。
+ */
+function canDemote(row) {
+  return row.hasOpenid && Number(row.userId) !== Number(auth.userId);
+}
+
+function onDemote(row) {
+  const name = row.displayName || row.username;
+  ElMessageBox.confirm(
+    '将把「' +
+      name +
+      '」降级为微信顾客：后台登录账号与密码立即清空、后台马上登不进；' +
+      '微信身份、历史订单与地址全部保留，他仍能正常下单。确定吗？',
+    '踢出商家',
+    { type: 'warning', confirmButtonText: '踢出', confirmButtonClass: 'el-button--danger' },
+  )
+    .then(() => {
+      http
+        .post('/admin/user/demote', { userId: row.userId })
+        .then(() => {
+          ElMessage.success('已将「' + name + '」降级为微信顾客');
+          // 他不再是商家，本页签不该再出现这一行
+          loadMerchants();
+        })
+        .catch(() => {});
+    })
+    .catch(() => {});
 }
 
 /* ---------------- 解除锁定 ---------------- */

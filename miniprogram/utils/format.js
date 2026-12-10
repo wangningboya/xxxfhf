@@ -332,6 +332,45 @@ function dayDiff(d) {
   return Math.round((that.getTime() - today.getTime()) / 86400000);
 }
 
+/**
+ * 订单顶部那条付款提示（4.10 / `F-D14`）。
+ *
+ * 返回 `{ text, tone }`，`tone` 决定配色：`deadline` 有截止时刻、`pending` 已接单待付款、
+ * 空串表示整行不渲染。**两个页面（下单成功、订单详情）都调这一个函数** ——
+ * 同一句话有两处出口，早晚一边改了另一边没改。
+ *
+ * 文案只有一句（用户指定）：「请在 HH:mm 前向商家付款」。
+ * **刻意不提「付完还要点【我已完成付款】」**：那句会让这一行变成两行，商家不要。
+ * 已知取舍写在需求 4.10 —— 现金单不点按钮仍会被释放份数（判据是「有没有申报支付方式」，
+ * 不是「点没点按钮」），补位靠按钮同屏可见 + 商家端能筛出 `unpaid`。
+ * 要改这句话，先去看 4.10「已知取舍」与《技术文档》4.21.4 的作废标注。
+ *
+ * `payDeadline` 由服务端算好下发：释放分钟数是内部参数（`/config` 刻意不下发），
+ * 前端拿不到、也不该自己乘 30 —— 后台把配置改成 10 分钟，页面就会撒谎。
+ */
+function payHint(order) {
+  if (!order) {
+    return { text: '', tone: '' };
+  }
+  const deadline = parseTime(order.payDeadline);
+  if (deadline) {
+    return { text: '请在 ' + hhmm(deadline) + ' 前向商家付款', tone: 'deadline' };
+  }
+  // 没有截止时刻，但钱还没到：已接单的单属于「欠款」，不是时限。
+  if (order.stockReleased) {
+    // 份数已释放 = 用户已经错过时限。这件事已经有既有文案「付款已超时」在说，
+    // 这里再补一句「请尽快向商家付款」会变成两句话描述同一个事实。
+    return { text: '', tone: '' };
+  }
+  const unpaidish = order.payStatus === 'unpaid' || order.payStatus === 'claimed';
+  const settled = order.status === 'cancelled' || order.status === 'rejected';
+  const stillPending = order.status === 'pending_accept';
+  if (unpaidish && !settled && !stillPending) {
+    return { text: '请尽快向商家付款', tone: 'pending' };
+  }
+  return { text: '', tone: '' };
+}
+
 module.exports = {
   yuan,
   parseList,
@@ -349,4 +388,5 @@ module.exports = {
   couponExpireUrgent,
   couponExpireText,
   couponStartText,
+  payHint,
 };

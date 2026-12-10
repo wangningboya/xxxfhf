@@ -22,6 +22,13 @@ public final class Perms {
     public static final String USER_VIEW = "user.view";
     /** 物理删除用户（含名下地址）；不可撤销，与「停用」是两回事 */
     public static final String USER_DELETE = "user.delete";
+    /**
+     * 踢出商家：把商家账号降级回微信顾客（清后台账号 / 密码 / 角色），v3.115。
+     *
+     * <p>与 {@link #USER_AUDIT}（升级）拆开：降级是收回权限的破坏性动作，
+     * 能开账号的人不必然该能收账号。想单独收起来就另建一个不含本项的角色。
+     */
+    public static final String USER_DEMOTE = "user.demote";
     /** 查看完整手机号；列表一律掩码，这是唯一的明文出口，每次查看记操作记录 */
     public static final String USER_PHONE_VIEW = "user.phone.view";
     /** 区域新增、改名、排序、停用 */
@@ -75,7 +82,7 @@ public final class Perms {
     /** 内置「商家」角色的全部权限。 */
     public static final String[] ALL = {
             DISH_MANAGE, COMBO_MANAGE, MENU_MANAGE,
-            USER_AUDIT, USER_VIEW, USER_DELETE, USER_PHONE_VIEW,
+            USER_AUDIT, USER_VIEW, USER_DELETE, USER_DEMOTE, USER_PHONE_VIEW,
             REGION_MANAGE, USER_ADDRESS,
             ORDER_ACCEPT, ORDER_VIEW,
             PREP_VIEW, PREP_EXPORT,

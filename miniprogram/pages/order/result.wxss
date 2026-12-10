@@ -25,13 +25,34 @@ page {
   line-height: 1.6;
 }
 
+/* 付款时限（4.10）：只有一句，用户指定。橙=有时限，红=已接单但没付钱（欠款）。
+   字数可能带完整时刻，长串要能断行 */
+.pay-hint {
+  margin-bottom: 24rpx;
+  padding: 22rpx 28rpx;
+  border-radius: 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.pay-hint-deadline {
+  background: #fff4e6;
+  color: #d97600;
+}
+
+.pay-hint-pending {
+  background: #fdecec;
+  color: #d93025;
+}
+
 .card {
   background: #ffffff;
   border-radius: 20rpx;
   padding: 28rpx 32rpx;
   margin-bottom: 24rpx;
 }
-
 .card-title {
   font-size: 28rpx;
   font-weight: 600;

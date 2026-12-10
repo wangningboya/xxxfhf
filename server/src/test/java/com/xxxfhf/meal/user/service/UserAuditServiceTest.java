@@ -1,5 +1,10 @@
 package com.xxxfhf.meal.user.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.Update;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.xxxfhf.meal.address.mapper.AddressMapper;
 import com.xxxfhf.meal.audit.domain.AuditActions;
 import com.xxxfhf.meal.audit.service.AuditService;
@@ -13,17 +18,23 @@ import com.xxxfhf.meal.user.domain.User;
 import com.xxxfhf.meal.user.domain.UserType;
 import com.xxxfhf.meal.user.mapper.UserMapper;
 import com.xxxfhf.meal.user.service.UserAuditService;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -61,6 +72,16 @@ class UserAuditServiceTest {
 
     @InjectMocks
     private UserAuditService service;
+
+    /**
+     * 纯单测里没有 MyBatis 上下文，lambda 列引用（{@code User::getPasswordHash} 这类）需要先建表信息，
+     * 否则「踢出商家」那条条件更新会抛 can not find lambda cache。
+     */
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), User.class);
+    }
 
     @Test
     @DisplayName("待审核 → 通过：写入 approvedAt")
@@ -266,6 +287,104 @@ class UserAuditServiceTest {
         verify(userMapper, never()).deleteById(anyLong());
     }
 
+    /* ==================== 踢出商家（v3.115） ==================== */
+
+    @Test
+    @DisplayName("踢出商家：四样后台身份在一条 SQL 里显式清空，不等 NOT_NULL 策略去猜")
+    void demoteClearsBackendIdentity() {
+        User merchant = merchant("openid-abc");
+        when(userMapper.selectById(TARGET)).thenReturn(merchant);
+
+        service.demote(OPERATOR, TARGET);
+
+        ArgumentCaptor<Wrapper<User>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userMapper).update(isNull(), captor.capture());
+        // SET 段在 getSqlSet() 上，getSqlSegment() 只有 WHERE
+        LambdaUpdateWrapper<User> update = (LambdaUpdateWrapper<User>) captor.getValue();
+        assertThat(update.getSqlSet())
+                .as("用 updateById 写实体的话，null 会被 NOT_NULL 策略跳过，密码还在、后台照样登得进")
+                .contains("user_type=", "username=", "password_hash=", "role_ids=",
+                        "lock_until=", "login_fail_count=", "audit_status=", "reject_reason=");
+        assertThat(update.getSqlSet())
+                .as("role_ids 是 JSON 列，wrapper 的 set 不认实体上的 typeHandler；"
+                        + "漏了映射串就被驱动按 binary 传，MySQL 当场报 "
+                        + "Cannot create a JSON value from a string with CHARACTER SET 'binary'")
+                .containsPattern("role_ids=#\\{[^}]*typeHandler=com\\.baomidou\\.mybatisplus\\.extension"
+                        + "\\.handlers\\.Jackson3TypeHandler");
+        assertThat(update.getParamNameValuePairs().values())
+                .as("降级后的身份必须是顾客，不然他从本页签消失却还进得去后台")
+                .contains(UserType.CUSTOMER);
+    }
+
+    @Test
+    @DisplayName("踢出商家不动令牌版本：他还要用同一个令牌当顾客下单")
+    void demoteKeepsTokenVersion() {
+        User merchant = merchant("openid-abc");
+        when(userMapper.selectById(TARGET)).thenReturn(merchant);
+
+        service.demote(OPERATOR, TARGET);
+
+        ArgumentCaptor<Wrapper<User>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userMapper).update(isNull(), captor.capture());
+        String sqlSet = ((Update<?, ?>) captor.getValue()).getSqlSet();
+        assertThat(sqlSet)
+                .as("+1 会把他丢回登录流程，看着像「账号被删了」；后台权限本来就靠拦截器每次读库失效")
+                .doesNotContain("token_version");
+    }
+
+    @Test
+    @DisplayName("踢出商家必须留痕：动作码 user.demote，摘要带原后台账号")
+    void demoteWritesAuditLog() {
+        User merchant = merchant("openid-abc");
+        when(userMapper.selectById(TARGET)).thenReturn(merchant);
+
+        service.demote(OPERATOR, TARGET);
+
+        ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
+        verify(auditService).record(
+                org.mockito.ArgumentMatchers.eq(AuditActions.TABLE_USER),
+                org.mockito.ArgumentMatchers.eq(TARGET),
+                org.mockito.ArgumentMatchers.eq(AuditActions.USER_DEMOTE),
+                summary.capture());
+        assertThat(summary.getValue())
+                .as("事后要能看出当时踢的是哪个后台账号、几个角色")
+                .contains("踢出商家", "boss", "密码与角色清空");
+    }
+
+    @Test
+    @DisplayName("不能踢自己：与「分配角色」防自锁同一口径")
+    void cannotDemoteSelf() {
+        assertThatThrownBy(() -> service.demote(OPERATOR, OPERATOR))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("不能踢出自己");
+
+        verify(userMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("没有微信身份的账号拒踢：踢完既不能微信登录、也没有后台密码")
+    void cannotDemoteWithoutOpenid() {
+        when(userMapper.selectById(TARGET)).thenReturn(merchant(" "));
+
+        assertThatThrownBy(() -> service.demote(OPERATOR, TARGET))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("没有微信身份");
+
+        verify(userMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("顾客账号不能「踢出商家」：降级的对象只能是商家")
+    void cannotDemoteCustomer() {
+        when(userMapper.selectById(TARGET)).thenReturn(customer(AuditStatus.APPROVED));
+
+        assertThatThrownBy(() -> service.demote(OPERATOR, TARGET))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("只有商家账号");
+
+        verify(userMapper, never()).update(isNull(), any());
+    }
+
     private static User customer(String auditStatus) {
         User user = new User();
         user.setId(TARGET);
@@ -273,6 +392,19 @@ class UserAuditServiceTest {
         user.setAuditStatus(auditStatus);
         // 审核前置要求先填昵称；测「没昵称」的用例自己清空
         user.setNickName("张三");
+        return user;
+    }
+
+    /** 商家账号：账密登录、有后台角色、绑了微信（openid 有值才允许踢） */
+    private static User merchant(String openid) {
+        User user = new User();
+        user.setId(TARGET);
+        user.setUserType(UserType.MERCHANT);
+        user.setUsername("boss");
+        user.setPasswordHash("$2a$10$abcdefghijklmnopqrstuv");
+        user.setRoleIds(List.of(7L));
+        user.setAuditStatus(AuditStatus.APPROVED);
+        user.setOpenid(openid);
         return user;
     }
 }
