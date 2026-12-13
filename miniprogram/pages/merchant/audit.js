@@ -8,6 +8,8 @@ const FALLBACK_AUDIT = [
   { key: 'approved', label: '已通过' },
   { key: 'rejected', label: '已驳回' },
   { key: 'disabled', label: '已停用' },
+  // 已注销是终态（v3.121）。字典加载失败时也得有这一项，否则这个页签凭空消失
+  { key: 'deleted', label: '已注销' },
 ];
 
 /** 邀请码状态兜底。作废是商家主动撤销，与「过期」不是一回事，要分开显示 */

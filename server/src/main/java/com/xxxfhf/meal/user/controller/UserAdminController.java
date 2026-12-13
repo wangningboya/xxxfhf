@@ -7,6 +7,7 @@ import com.xxxfhf.meal.common.ApiResponse;
 import com.xxxfhf.meal.common.PageResult;
 import com.xxxfhf.meal.role.service.RoleService;
 import com.xxxfhf.meal.user.service.UserAuditService;
+import com.xxxfhf.meal.user.service.UserDirectoryService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -34,10 +35,14 @@ import java.util.List;
 public class UserAdminController {
 
     private final UserAuditService userAuditService;
+    private final UserDirectoryService userDirectoryService;
     private final RoleService roleService;
 
-    public UserAdminController(UserAuditService userAuditService, RoleService roleService) {
+    public UserAdminController(UserAuditService userAuditService,
+                               UserDirectoryService userDirectoryService,
+                               RoleService roleService) {
         this.userAuditService = userAuditService;
+        this.userDirectoryService = userDirectoryService;
         this.roleService = roleService;
     }
 
@@ -51,6 +56,32 @@ public class UserAdminController {
             @RequestParam(defaultValue = "20") int pageSize) {
         return ApiResponse.ok(PageResult.of(
                 userAuditService.list(auditStatus, keyword, page, pageSize)));
+    }
+
+    /**
+     * 全量用户名录（v3.123 / `N-119`）：顾客与商家账号一起出。
+     *
+     * <p>与 {@link #list} 的分工是**两种口径，不是一个开关**：那份写死
+     * {@code user_type = customer}（群成员审核口径，网页后台用户管理与小程序「用户审核」页在用），
+     * 这份不过滤类型 —— 商家也会下单、也有地址，被「指定为商家」就地升级（D-26）的人
+     * 不能从名录里消失。
+     *
+     * <p>权限沿用旧地址域接口的 `user.address` / `user.view`（与工作台卡片显隐的
+     * `can.users` 一致），**不加 `user.audit`**：本页还要调 `/admin/address/list`（只认
+     * `user.address`），只给审核权限的账号进来会得到一个「名录能看、点开地址就 403」的半残页面。
+     *
+     * <p>当前调用方只有小程序「用户与地址」页。发券选人走 `/admin/coupon/users`，
+     * 两者共用 `UserDirectoryService.pageAll`，只是权限不同。
+     */
+    @GetMapping("/all")
+    @RequirePerm({Perms.USER_ADDRESS, Perms.USER_VIEW})
+    public ApiResponse<PageResult<UserDirectoryService.UserRow>> all(
+            @RequestParam(required = false) String auditStatus,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(
+                userDirectoryService.pageAll(auditStatus, keyword, page, pageSize));
     }
 
     /** 审核：approve / reject / disable / enable。reject 必须带原因。 */

@@ -88,6 +88,10 @@ public class AuthService {
             // 禁用用户仍签发 token 没有意义，直接拒绝
             throw BizException.forbidden("账号已停用，请联系商家");
         }
+        // 注销后 openid 已置空，正常查不到这个人；分支留着只为文案正确（v3.121）
+        if (AuditStatus.DELETED.equals(user.getAuditStatus())) {
+            throw BizException.forbidden("账号已注销，请重新进入小程序");
+        }
 
         String token = jwtService.issue(user.getId(), user.getUserType(), tokenVersion(user));
         GroupAccessService.AccessState access = groupAccessService.resolve(user);
@@ -147,6 +151,9 @@ public class AuthService {
 
         if (AuditStatus.DISABLED.equals(user.getAuditStatus())) {
             throw BizException.forbidden("账号已停用，请联系商家");
+        }
+        if (AuditStatus.DELETED.equals(user.getAuditStatus())) {
+            throw BizException.forbidden("账号已注销，请重新进入小程序");
         }
 
         // 凭证校验失败会抛异常，上面插入的行跟着回滚——这是「脏数据不再产生」的关键
@@ -236,6 +243,10 @@ public class AuthService {
         }
         if (AuditStatus.DISABLED.equals(user.getAuditStatus())) {
             throw BizException.forbidden("账号已停用，请联系管理员");
+        }
+        // deleted 只属于顾客账号，商家账密登录走不到；留着防止将来口径变化时静默放行
+        if (AuditStatus.DELETED.equals(user.getAuditStatus())) {
+            throw BizException.forbidden("账号已注销，请联系管理员");
         }
 
         // 登录成功清零计数与锁定。用 LambdaUpdate 而非 updateById：后者跳过 null 字段，lock_until 清不掉

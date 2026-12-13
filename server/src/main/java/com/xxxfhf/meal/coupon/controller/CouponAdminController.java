@@ -7,6 +7,7 @@ import com.xxxfhf.meal.common.ApiResponse;
 import com.xxxfhf.meal.common.BizException;
 import com.xxxfhf.meal.common.PageResult;
 import com.xxxfhf.meal.coupon.service.CouponService;
+import com.xxxfhf.meal.user.service.UserDirectoryService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.ContentDisposition;
@@ -40,9 +41,37 @@ import java.util.List;
 public class CouponAdminController {
 
     private final CouponService couponService;
+    private final UserDirectoryService userDirectoryService;
 
-    public CouponAdminController(CouponService couponService) {
+    public CouponAdminController(CouponService couponService,
+                                 UserDirectoryService userDirectoryService) {
         this.couponService = couponService;
+        this.userDirectoryService = userDirectoryService;
+    }
+
+    /**
+     * 发券选人的候选名录（v3.123 / `N-119`）。
+     *
+     * <p>与 {@code GET /admin/user/all} **共用同一个实现** {@link UserDirectoryService#pageAll}，
+     * 响应结构完全相同；**权限不同、路径不同**：发券只要求 {@code coupon.manage}，
+     * 不该连带要求 {@code user.address} / {@code user.view} —— 否则只给了券权限的自定义角色
+     * 一打开发券弹窗就 403（旧接口在地址域，`CouponList.vue` 曾为此写了一段专门的 403 提示）。
+     *
+     * <p>挂在 `coupon.manage` 上不放大权限：能发券的人本来就能看到发给谁，
+     * 而这里回的是昵称 + **掩码**手机号 + 类型 + 审核状态，与券发放记录里的信息同一档。
+     *
+     * <p>网页后台（`CouponList.vue`，批量勾选）与小程序（`pages/merchant/coupon-grant`，
+     * 逐个发）都走这一个出口。
+     */
+    @GetMapping("/users")
+    @RequirePerm(Perms.COUPON_MANAGE)
+    public ApiResponse<PageResult<UserDirectoryService.UserRow>> users(
+            @RequestParam(required = false) String auditStatus,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(
+                userDirectoryService.pageAll(auditStatus, keyword, page, pageSize));
     }
 
     /** 券模板列表 */

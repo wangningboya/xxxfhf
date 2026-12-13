@@ -67,6 +67,10 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (AuditStatus.DISABLED.equals(user.getAuditStatus())) {
             throw BizException.forbidden("账号已停用，请联系商家");
         }
+        // 已注销走不到这里（注销时 token_version 已 +1，上面先抛 401），留着只为文案不说错
+        if (AuditStatus.DELETED.equals(user.getAuditStatus())) {
+            throw BizException.forbidden("账号已注销，请重新进入小程序");
+        }
 
         Set<String> permissions = resolvePermissions(user);
         // 类型一律取自库里，不信任令牌里的值：商家被降级后旧令牌也立刻失去后台权限

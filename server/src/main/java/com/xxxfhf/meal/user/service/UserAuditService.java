@@ -73,21 +73,25 @@ public class UserAuditService {
     /**
      * 用户列表，供商家审核用。
      *
-     * @param auditStatus 为空则查全部；pending / approved / rejected / disabled
+     * @param auditStatus 为空则查「全部状态」（**不含已注销**）；pending / approved / rejected / disabled / deleted
      * @param keyword     昵称或手机号模糊匹配，为空不筛
      */
     public IPage<UserRow> list(String auditStatus, String keyword, int page, int pageSize) {
         Page<User> pager = new Page<>(Math.max(page, 1), Math.min(Math.max(pageSize, 1), 100));
 
+        String status = auditStatus == null ? "" : auditStatus.trim();
         String kw = keyword == null ? "" : keyword.trim();
         IPage<User> result = userMapper.selectPage(pager, Wrappers.<User>lambdaQuery()
                 .eq(User::getUserType, UserType.CUSTOMER)
-                .eq(auditStatus != null && !auditStatus.isBlank(), User::getAuditStatus, auditStatus)
+                .eq(!status.isEmpty(), User::getAuditStatus, status)
+                // 已注销（v3.121）是终态，默认不出现在「全部状态」里 —— 要看必须显式筛「已注销」。
+                // 它名下的订单仍在，对账/售后照样能按这个筛选项捞出来。
+                .ne(status.isEmpty(), User::getAuditStatus, AuditStatus.DELETED)
                 .and(!kw.isEmpty(), w -> w.like(User::getNickName, kw).or().like(User::getPhone, kw))
-                // 按业务优先级排：待审核最先，其次驳回待处理，再停用，最后已通过。
+                // 按业务优先级排：待审核最先，其次驳回待处理，再停用、已通过，已注销垫底。
                 // 字母序排不出这个顺序（approved 会跑到最前），所以用 FIELD()。
                 // 这里的 SQL 片段是常量，不含任何用户输入。
-                .last("ORDER BY FIELD(audit_status, 'pending', 'rejected', 'disabled', 'approved'), created_at DESC"));
+                .last("ORDER BY FIELD(audit_status, 'pending', 'rejected', 'disabled', 'approved', 'deleted'), created_at DESC"));
 
         Set<Long> inviteUsers = inviteUserIds(result.getRecords());
         List<UserRow> rows = new ArrayList<>(result.getRecords().size());
@@ -340,6 +344,12 @@ public class UserAuditService {
                         String rawPassword, List<Long> roleIds) {
         User user = requireCustomer(userId);
 
+        // 已注销也是 customer（v3.121），不显式拦就会被升级成一个 openid 为空、昵称「已注销」的商家账号：
+        // 后台拿到账密与角色，而微信那头永远登不回来。
+        if (AuditStatus.DELETED.equals(user.getAuditStatus())) {
+            throw BizException.param("该账号已注销，不能指定为商家");
+        }
+
         String account = username == null ? "" : username.trim();
         if (account.length() < 2 || account.length() > 64) {
             throw BizException.param("登录账号长度须在 2 ~ 64 字符之间");
@@ -547,6 +557,7 @@ public class UserAuditService {
             case AuditStatus.APPROVED -> "已通过";
             case AuditStatus.REJECTED -> "已驳回";
             case AuditStatus.DISABLED -> "已停用";
+            case AuditStatus.DELETED -> "已注销";
             default -> status;
         };
     }

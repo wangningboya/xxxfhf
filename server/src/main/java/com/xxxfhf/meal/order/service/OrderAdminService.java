@@ -202,7 +202,8 @@ public class OrderAdminService {
      * 那一版把候选范围当成性能问题来设计，而操作人要的是「找得到人」。
      * 没下过单的人选出来是一张空表，但那张空表本身就是答案（「这人确实没订过」）。
      *
-     * <p>**为什么自己开接口，不复用 `/admin/address/miniprogram/users`**：那个要
+     * <p>**为什么自己开接口，不复用 `/admin/user/all`**（v3.123 前是
+     * `/admin/address/miniprogram/users`）：那个要
      * `user.address` / `user.view`，本页只挂 `order.view`，只有看单权限的账号一点就 403。
      * 本接口挂在 `order.view` 上并不放大权限：订单列表本来就带着用户昵称与掩码手机号
      * （{@link #toRows}），这里只是把同一批字段换个入口列出，**手机号同样掩码**。

@@ -1217,6 +1217,7 @@ public class CouponService {
             case AuditStatus.PENDING -> "待审核";
             case AuditStatus.REJECTED -> "审核未通过";
             case AuditStatus.DISABLED -> "已停用";
+            case AuditStatus.DELETED -> "已注销";
             default -> "状态异常";
         };
     }

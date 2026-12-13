@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `user` (
     `nick_name`     VARCHAR(64)           DEFAULT NULL COMMENT '微信昵称 / 商家显示名',
     `avatar_url`    VARCHAR(512)          DEFAULT NULL COMMENT '头像地址',
     `group_open_id` VARCHAR(128)          DEFAULT NULL COMMENT '绑定来源群的 openGId',
-    `audit_status`  VARCHAR(16)  NOT NULL DEFAULT 'pending' COMMENT 'pending/approved/rejected/disabled',
+    `audit_status`  VARCHAR(16)  NOT NULL DEFAULT 'pending' COMMENT 'pending/approved/rejected/disabled/deleted（deleted=用户自助注销，终态）',
     `reject_reason` VARCHAR(255)          DEFAULT NULL COMMENT '驳回原因',
     `phone`         VARCHAR(20)           DEFAULT NULL COMMENT '手机号，商家填或用户授权',
     `role_ids`      JSON                  DEFAULT NULL COMMENT '角色 ID 数组；决定后台权限',

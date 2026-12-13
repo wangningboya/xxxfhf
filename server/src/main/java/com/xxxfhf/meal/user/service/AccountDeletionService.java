@@ -110,7 +110,9 @@ public class AccountDeletionService {
                 .set(User::getOpenid, null)
                 .set(User::getGroupOpenId, null)
                 .set(User::getRejectReason, null)
-                .set(User::getAuditStatus, AuditStatus.DISABLED)
+                // v3.121：写独立状态，不再混进「已停用」——否则后台「全部状态」照常列出，
+                // 那一行还能被【启用】成一个 openid 为空、永远登不进来的僵尸账号
+                .set(User::getAuditStatus, AuditStatus.DELETED)
                 .set(User::getTokenVersion,
                         (user.getTokenVersion() == null ? 0 : user.getTokenVersion()) + 1));
 

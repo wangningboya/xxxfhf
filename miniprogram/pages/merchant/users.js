@@ -24,6 +24,8 @@ const FALLBACK_AUDIT = [
   { key: 'pending', label: '待审核' },
   { key: 'rejected', label: '已驳回' },
   { key: 'disabled', label: '已停用' },
+  // 已注销是终态（v3.121）。「全部」由后端排除它，要看得显式点这个页签
+  { key: 'deleted', label: '已注销' },
 ];
 
 function auditTabs() {
@@ -128,9 +130,10 @@ Page({
     this.setData({ loading: true });
     const kw = encodeURIComponent(this.data.keyword || '');
     const status = this.data.auditStatus ? '&auditStatus=' + this.data.auditStatus : '';
-    // 小程序专用列表：顾客与商家账号一起出（商家也会下单、也有地址）。
-    // /admin/user/list 只出群成员，留给网页后台与「用户审核」页（v3.89）
-    request({ url: '/admin/address/miniprogram/users?page=1&pageSize=50&keyword=' + kw + status })
+    // 全量用户名录（v3.123）：顾客与商家账号一起出（商家也会下单、也有地址）。
+    // /admin/user/list 只出群成员，留给网页后台与「用户审核」页。
+    // 旧路径 /admin/address/miniprogram/users 已删除，别改回去。
+    request({ url: '/admin/user/all?page=1&pageSize=50&keyword=' + kw + status })
       .then((page) => {
         const users = ((page && page.list) || []).map((u) =>
           Object.assign({}, u, {

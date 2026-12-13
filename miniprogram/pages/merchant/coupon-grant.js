@@ -39,10 +39,11 @@ Page({
   loadUsers() {
     this.setData({ loading: true });
     const kw = encodeURIComponent(this.data.keyword || '');
+    // 发券选人专用出口（v3.123），权限只要 coupon.manage。
     // 参数名是 auditStatus 不是 status：这个接口按「审核状态」筛，写错名字不会报错，
     // 只会静默返回全部用户，然后发券时一个个被服务端跳过
     request({
-      url: '/admin/address/miniprogram/users?page=1&pageSize=50&keyword=' + kw
+      url: '/admin/coupon/users?page=1&pageSize=50&keyword=' + kw
         + '&auditStatus=approved',
     })
       .then((page) => {

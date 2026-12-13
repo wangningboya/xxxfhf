@@ -103,46 +103,51 @@
       </el-table-column>
       <el-table-column label="操作" width="280" fixed="right">
         <template #default="{ row }">
-          <template v-if="auth.has('user.audit')">
-            <!-- 没填昵称的人列表照常出现，但不给通过/驳回：商家认不出是谁，点了也只能靠猜 -->
-            <span v-if="needNickName(row)" class="muted">待对方填昵称</span>
-            <template v-else>
-              <el-button v-if="row.auditStatus === 'pending'" link type="primary" @click="onAudit(row, 'approve')">
-                通过
+          <!-- 已注销是终态（v3.121）：不给任何操作 —— 启用会造出永远登不进来的僵尸号，
+               指定为商家等于把注销账号升级成后台账号，删除则断掉订单凭证 -->
+          <span v-if="row.auditStatus === 'deleted'" class="muted">—</span>
+          <template v-else>
+            <template v-if="auth.has('user.audit')">
+              <!-- 没填昵称的人列表照常出现，但不给通过/驳回：商家认不出是谁，点了也只能靠猜 -->
+              <span v-if="needNickName(row)" class="muted">待对方填昵称</span>
+              <template v-else>
+                <el-button v-if="row.auditStatus === 'pending'" link type="primary" @click="onAudit(row, 'approve')">
+                  通过
+                </el-button>
+                <el-button v-if="row.auditStatus === 'pending'" link type="danger" @click="onAudit(row, 'reject')">
+                  驳回
+                </el-button>
+                <el-button v-if="row.auditStatus === 'rejected'" link type="primary" @click="onAudit(row, 'approve')">
+                  重新通过
+                </el-button>
+              </template>
+              <el-button
+                v-if="row.auditStatus === 'approved'"
+                link
+                type="danger"
+                @click="onAudit(row, 'disable')"
+              >
+                停用
               </el-button>
-              <el-button v-if="row.auditStatus === 'pending'" link type="danger" @click="onAudit(row, 'reject')">
-                驳回
-              </el-button>
-              <el-button v-if="row.auditStatus === 'rejected'" link type="primary" @click="onAudit(row, 'approve')">
-                重新通过
+              <el-button v-if="row.auditStatus === 'disabled'" link type="primary" @click="onAudit(row, 'enable')">
+                启用
               </el-button>
             </template>
+            <!-- 指定为商家：就地升级 customer → merchant（需求 4.17），与日常审核同权限域 -->
+            <el-button v-if="auth.has('user.audit')" link type="warning" @click="openPromote(row)">
+              指定为商家
+            </el-button>
+            <!-- 删除是物理删除、不可恢复，单独挂 user.delete，不跟审核混一个权限 -->
             <el-button
-              v-if="row.auditStatus === 'approved'"
+              v-if="auth.has('user.delete')"
               link
               type="danger"
-              @click="onAudit(row, 'disable')"
+              @click="onDelete(row)"
             >
-              停用
+              删除
             </el-button>
-            <el-button v-if="row.auditStatus === 'disabled'" link type="primary" @click="onAudit(row, 'enable')">
-              启用
-            </el-button>
+            <span v-if="!auth.has('user.audit') && !auth.has('user.delete')" class="muted">只读</span>
           </template>
-          <!-- 指定为商家：就地升级 customer → merchant（需求 4.17），与日常审核同权限域 -->
-          <el-button v-if="auth.has('user.audit')" link type="warning" @click="openPromote(row)">
-            指定为商家
-          </el-button>
-          <!-- 删除是物理删除、不可恢复，单独挂 user.delete，不跟审核混一个权限 -->
-          <el-button
-            v-if="auth.has('user.delete')"
-            link
-            type="danger"
-            @click="onDelete(row)"
-          >
-            删除
-          </el-button>
-          <span v-if="!auth.has('user.audit') && !auth.has('user.delete')" class="muted">只读</span>
         </template>
       </el-table-column>
     </el-table>
@@ -513,6 +518,8 @@ const FALLBACK_AUDIT = [
   { value: 'approved', label: '已通过' },
   { value: 'rejected', label: '已驳回' },
   { value: 'disabled', label: '已停用' },
+  // 已注销是终态（v3.121）：字典拿不到时的兜底也得有它，否则这一行显示原始码 deleted
+  { value: 'deleted', label: '已注销' },
 ];
 const FALLBACK_INVITE = [
   { value: 'unused', label: '未使用' },
@@ -531,7 +538,7 @@ const selected = ref([]);
 
 function statusLabel(value) {
   const fallback =
-    { pending: '待审核', approved: '已通过', rejected: '已驳回', disabled: '已停用' }[value] || value;
+    { pending: '待审核', approved: '已通过', rejected: '已驳回', disabled: '已停用', deleted: '已注销' }[value] || value;
   return dict.label('audit_status', value, fallback);
 }
 

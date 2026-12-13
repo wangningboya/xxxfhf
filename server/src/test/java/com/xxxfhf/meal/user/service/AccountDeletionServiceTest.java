@@ -2,6 +2,7 @@ package com.xxxfhf.meal.user.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.xxxfhf.meal.address.domain.Address;
 import com.xxxfhf.meal.address.mapper.AddressMapper;
@@ -117,7 +118,12 @@ class AccountDeletionServiceTest {
         assertThat(result.ordersKept()).isEqualTo(2);
         // 用户行只置空、不删除
         verify(userMapper, never()).deleteById(1L);
-        verify(userMapper).update(isNull(), any(Wrapper.class));
+        ArgumentCaptor<Wrapper> updateCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userMapper).update(isNull(), updateCaptor.capture());
+        // 写的是独立状态 deleted（v3.121）。写回 disabled 的话：后台「全部状态」照常列出这一行，
+        // 而且还能被【启用】成一个 openid 已清空、永远登不进来的僵尸账号。
+        assertThat(((LambdaUpdateWrapper<User>) updateCaptor.getValue()).getParamNameValuePairs().values())
+                .contains(AuditStatus.DELETED);
 
         ArgumentCaptor<Order> patch = ArgumentCaptor.forClass(Order.class);
         verify(orderMapper).updateById(patch.capture());

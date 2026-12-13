@@ -52,6 +52,7 @@ public class AccessGuard {
                         + (user.getRejectReason() == null || user.getRejectReason().isBlank()
                         ? "" : "：" + user.getRejectReason());
                 case AuditStatus.DISABLED -> "账号已停用，请联系商家";
+                case AuditStatus.DELETED -> "账号已注销，请重新进入小程序";
                 default -> "账号状态异常，请联系商家";
             });
         }

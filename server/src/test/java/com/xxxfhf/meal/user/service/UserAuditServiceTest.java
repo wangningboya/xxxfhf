@@ -2,9 +2,11 @@ package com.xxxfhf.meal.user.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.Update;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.xxxfhf.meal.address.mapper.AddressMapper;
 import com.xxxfhf.meal.audit.domain.AuditActions;
 import com.xxxfhf.meal.audit.service.AuditService;
@@ -383,6 +385,52 @@ class UserAuditServiceTest {
                 .hasMessageContaining("只有商家账号");
 
         verify(userMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("已注销的账号不能指定为商家：它也是 customer，不显式拦就会被升级成后台账号")
+    void cannotPromoteDeleted() {
+        when(userMapper.selectById(TARGET)).thenReturn(customer(AuditStatus.DELETED));
+
+        assertThatThrownBy(() -> service.promote(OPERATOR, TARGET, "boss", "123456", List.of(7L)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已注销");
+
+        verify(userMapper, never()).updateById(any(User.class));
+    }
+
+    @Test
+    @DisplayName("列表「全部状态」排除已注销：要看必须显式筛，排序也把它放最后")
+    void listExcludesDeletedByDefault() {
+        when(userMapper.selectPage(any(), any())).thenReturn(new Page<>(1, 20));
+
+        service.list(null, null, 1, 20);
+
+        ArgumentCaptor<Wrapper<User>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userMapper).selectPage(any(), captor.capture());
+        String where = captor.getValue().getSqlSegment();
+        assertThat(where)
+                .as("不排除的话，注销过的人仍会出现在默认列表里——用户反馈的就是这个")
+                .contains("audit_status <>");
+        assertThat(where)
+                .as("排序末尾必须有 deleted，否则已注销会插在「已通过」前面")
+                .contains("'deleted'");
+    }
+
+    @Test
+    @DisplayName("显式筛「已注销」时不能再排除它，否则永远查不到")
+    void listCanFilterDeletedExplicitly() {
+        when(userMapper.selectPage(any(), any())).thenReturn(new Page<>(1, 20));
+
+        service.list(AuditStatus.DELETED, null, 1, 20);
+
+        ArgumentCaptor<Wrapper<User>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userMapper).selectPage(any(), captor.capture());
+        assertThat(captor.getValue().getSqlSegment())
+                .as("筛已注销还带排除条件，这个页签永远是空的")
+                .doesNotContain("<>");
+        assertThat(((LambdaQueryWrapper<User>) captor.getValue()).getParamNameValuePairs().values())
+                .contains(AuditStatus.DELETED);
     }
 
     private static User customer(String auditStatus) {

@@ -98,7 +98,8 @@ public class OrderAdminController {
      * 「用户订单」的选人候选（v3.117 / 需求 4.29 / 决策 `D-54`）。
      *
      * <p>**列全量用户**（昵称 / 掩码手机号 / 订单数 / 最近下单日），`keyword` 只过滤候选。
-     * 不复用 {@code /admin/address/miniprogram/users}：那个要 {@code user.address} /
+     * 不复用 {@code /admin/user/all}（v3.123 前是 {@code /admin/address/miniprogram/users}）：
+     * 那个要 {@code user.address} /
      * {@code user.view}，本页只挂 {@code order.view}，只有看单权限的账号一点就 403。
      *
      * <p>挂 {@code order.view} 不放大权限：订单列表本来就返回用户昵称与掩码手机号，

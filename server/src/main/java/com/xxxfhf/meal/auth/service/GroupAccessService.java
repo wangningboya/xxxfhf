@@ -165,6 +165,10 @@ public class GroupAccessService {
         if (AuditStatus.DISABLED.equals(user.getAuditStatus())) {
             throw BizException.forbidden("账号已停用，请联系商家");
         }
+        // 已注销的人 openid 已置空，下次进来是新建的 pending 行，走不到这里；留分支只为文案正确
+        if (AuditStatus.DELETED.equals(user.getAuditStatus())) {
+            throw BizException.forbidden("账号已注销，请重新进入小程序");
+        }
         if (AuditStatus.APPROVED.equals(user.getAuditStatus())) {
             // 已经通过的人再交一次码没有意义；核销掉只会白烧一张，留给下一个人
             return resolve(user);
@@ -277,6 +281,7 @@ public class GroupAccessService {
             case AuditStatus.PENDING -> "待审核";
             case AuditStatus.REJECTED -> "已驳回";
             case AuditStatus.DISABLED -> "已停用";
+            case AuditStatus.DELETED -> "已注销";
             case AuditStatus.APPROVED -> "已通过";
             default -> "未准入";
         };

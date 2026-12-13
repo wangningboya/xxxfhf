@@ -723,10 +723,11 @@ function loadUsers(page = 1) {
   userError.value = '';
   userPage.value = page;
   http
-    // 走地址页那份「小程序用户」列表，不是 /admin/user/list：
-    // 那份写死 user_type = customer（群成员审核口径），商家账号搜不到；
-    // 这份顾客与商家一起出，行内带 userType，正好够发券选人用。
-    .get('/admin/address/miniprogram/users', {
+    // 发券专用出口（v3.123）：与小程序「用户与地址」页共用同一个实现
+    // （UserDirectoryService.pageAll），但权限只要 coupon.manage ——
+    // 发券不该连带要求 user.address / user.view。
+    // 不用 /admin/user/list：那份写死 user_type = customer（群成员审核口径），商家账号搜不到。
+    .get('/admin/coupon/users', {
       params: {
         // 「全部状态」用 'all' 而不是空串：el-select 把 '' 当空值处理，
         // 会退回 placeholder 显示，看上去像「一个都没选」
@@ -740,14 +741,10 @@ function loadUsers(page = 1) {
       userRows.value = (result && result.list) || [];
       userTotal.value = (result && result.total) || 0;
     })
-    .catch((err) => {
+    .catch(() => {
       userRows.value = [];
       userTotal.value = 0;
-      // 这个列表接口挂的是 user.address / user.view：自定义角色只给了 coupon.manage 时会 403，
-      // 不写清楚的话商家看到的就是一张空表，以为库里没人
-      userError.value = (err && err.code === 403)
-        ? '没有查看用户列表的权限，无法选人发券。请联系管理员给该账号加上「用户查看」权限'
-        : '用户列表加载失败';
+      userError.value = '用户列表加载失败';
     })
     .finally(() => {
       userLoading.value = false;
