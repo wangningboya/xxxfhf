@@ -261,7 +261,7 @@ function onUserChange(id) {
 
 function loadMenu() {
   http
-    .get('/menu', { params: { serveDate: serveDate.value } })
+    .get('/menu/v1', { params: { serveDate: serveDate.value } })
     .then((menu) => {
       menuItems.value = ((menu && menu.items) || []).map((item) => ({
         comboId: item.comboId,
@@ -282,7 +282,7 @@ function loadMenu() {
 
 function loadSlots() {
   http
-    .get('/config')
+    .get('/config/v1')
     .then((cfg) => {
       let list = [];
       try {

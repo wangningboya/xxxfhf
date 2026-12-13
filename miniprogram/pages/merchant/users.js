@@ -108,7 +108,7 @@ Page({
   },
 
   loadRegions() {
-    request({ url: '/region/list' })
+    request({ url: '/region/v1/list' })
       .then((list) => this.setData({ regions: list || [] }))
       .catch(() => this.setData({ regions: [] }));
   },

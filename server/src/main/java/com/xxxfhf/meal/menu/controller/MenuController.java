@@ -34,7 +34,7 @@ public class MenuController {
      *
      * 只允许明天与后天：更远的日期一律拒绝，与「用户端最多展示两个供餐日」一致。
      */
-    @GetMapping("/menu")
+    @GetMapping("/menu/v1")
     public ApiResponse<MenuService.UserMenuView> menu(@RequestParam(required = false) String serveDate) {
         accessGuard.requireAccess(UserContext.userId());
         LocalDate date = DateParam.parse(serveDate, "供餐日期");
@@ -42,7 +42,7 @@ public class MenuController {
     }
 
     /** 全部菜单（仅上架），带「明日供应」标记。只浏览，不提供加购入口。 */
-    @GetMapping("/combo/all")
+    @GetMapping("/combo/v1/all")
     public ApiResponse<List<MenuService.ComboAllItem>> allCombos() {
         accessGuard.requireAccess(UserContext.userId());
         return ApiResponse.ok(menuService.allCombos());

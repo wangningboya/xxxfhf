@@ -81,7 +81,7 @@ Page({
     if (this.data.status) {
       query.push('status=' + this.data.status);
     }
-    return request({ url: '/order/mine?' + query.join('&') })
+    return request({ url: '/order/v1/mine?' + query.join('&') })
       .then((result) => {
         const rows = (result.list || []).map((order) => ({
           orderId: order.orderId,

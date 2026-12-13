@@ -21,7 +21,7 @@ Page({
 
   load() {
     this.setData({ loading: true });
-    request({ url: '/address/mine' })
+    request({ url: '/address/v1/mine' })
       .then((list) => {
         // 按区域分组：同一片区的地址放一起，配送范围一眼能看清
         const map = {};

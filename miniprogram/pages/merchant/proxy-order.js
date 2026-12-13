@@ -95,7 +95,7 @@ Page({
 
   loadMenu() {
     this.setData({ menuLoading: true });
-    request({ url: '/menu?serveDate=' + this.data.serveDate })
+    request({ url: '/menu/v1?serveDate=' + this.data.serveDate })
       .then((menu) => {
         const items = ((menu && menu.items) || []).map((item) => ({
           comboId: item.comboId,
@@ -269,7 +269,7 @@ Page({
   },
 
   loadSlots() {
-    request({ url: '/config' })
+    request({ url: '/config/v1' })
       .then((cfg) => {
         const slots = parseList((cfg && cfg.pickupSlots) || '[]');
         this.setData({ slots, pickupSlot: slots.length > 0 ? slots[0] : '' });

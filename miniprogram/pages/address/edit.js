@@ -27,7 +27,7 @@ Page({
     if (!id) {
       // 新增时用账号手机号预填，可改（需求 4.8）。
       // me.phone 已是掩码，回填明文必须单独取，否则用户「什么都没改」一保存就成了非法号码
-      request({ url: '/auth/my-phone' })
+      request({ url: '/auth/v1/my-phone' })
         .then((phone) => {
           if (phone && !this.data.isEdit) {
             this.setData({ phone });
@@ -42,10 +42,10 @@ Page({
 
   loadRegions(editId) {
     Promise.all([
-      request({ url: '/region/list' }),
+      request({ url: '/region/v1/list' }),
       // 编辑要回填完整号码，单独取这一条：/address/mine 返回的是掩码，
       // 把掩码塞进输入框再保存，会被下面的 ^1[3-9]\d{9}$ 拦死（v3.81）
-      editId ? request({ url: '/address/detail?id=' + editId }) : Promise.resolve(null),
+      editId ? request({ url: '/address/v1/detail?id=' + editId }) : Promise.resolve(null),
     ])
       .then(([regions, addr]) => {
         const enabledRegions = regions || [];
@@ -152,7 +152,7 @@ Page({
       }
       this.setData({ saving: true });
       request({
-        url: '/address',
+        url: '/address/v1',
         method: 'POST',
         data: {
           id: id || null,

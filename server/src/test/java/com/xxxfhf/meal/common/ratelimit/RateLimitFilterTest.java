@@ -41,7 +41,7 @@ class RateLimitFilterTest {
     @Test
     @DisplayName("额度内放行，链路继续执行")
     void allowsUnderLimit() throws Exception {
-        Result result = call(newFilter(props(2, 2, false), jwt()), request("POST", "/order/submit"));
+        Result result = call(newFilter(props(2, 2, false), jwt()), request("POST", "/order/v1/submit"));
 
         assertThat(result.reachedChain()).isTrue();
         assertThat(result.response().getStatus()).isEqualTo(200);
@@ -53,9 +53,9 @@ class RateLimitFilterTest {
         AppProperties props = props(2, 2, false);
         RateLimitFilter filter = newFilter(props, jwt());
 
-        call(filter, request("POST", "/order/submit"));
-        call(filter, request("POST", "/order/submit"));
-        Result third = call(filter, request("POST", "/order/submit"));
+        call(filter, request("POST", "/order/v1/submit"));
+        call(filter, request("POST", "/order/v1/submit"));
+        Result third = call(filter, request("POST", "/order/v1/submit"));
 
         assertThat(third.reachedChain()).isFalse();
         assertThat(third.response().getStatus()).isEqualTo(429);
@@ -69,8 +69,8 @@ class RateLimitFilterTest {
     void dryRunPassesEvenWhenOverLimit() throws Exception {
         RateLimitFilter filter = newFilter(props(1, 1, true), jwt());
 
-        call(filter, request("GET", "/menu"));
-        Result second = call(filter, request("GET", "/menu"));
+        call(filter, request("GET", "/menu/v1"));
+        Result second = call(filter, request("GET", "/menu/v1"));
 
         assertThat(second.reachedChain()).isTrue();
         assertThat(second.response().getStatus()).isEqualTo(200);
@@ -83,18 +83,18 @@ class RateLimitFilterTest {
     void loginEntryUsesStricterQuota() throws Exception {
         RateLimitFilter filter = newFilter(props(100, 2, false), jwt());
 
-        assertThat(call(filter, request("POST", "/auth/login")).reachedChain()).isTrue();
-        assertThat(call(filter, request("POST", "/auth/login")).reachedChain()).isTrue();
-        Result third = call(filter, request("POST", "/auth/login"));
+        assertThat(call(filter, request("POST", "/auth/v1/login")).reachedChain()).isTrue();
+        assertThat(call(filter, request("POST", "/auth/v1/login")).reachedChain()).isTrue();
+        Result third = call(filter, request("POST", "/auth/v1/login"));
 
         assertThat(third.reachedChain()).isFalse();
         assertThat(third.response().getStatus()).isEqualTo(429);
     }
 
     @Test
-    @DisplayName("/auth/admin/login 与小程序登录同档（登录档只剩这两条路径）")
+    @DisplayName("/auth/v1/admin/login 与小程序登录同档（登录档只剩这两条路径）")
     void adminLoginIsStrictToo() throws Exception {
-        for (String path : new String[]{"/auth/login", "/auth/admin/login"}) {
+        for (String path : new String[]{"/auth/v1/login", "/auth/v1/admin/login"}) {
             RateLimitFilter filter = newFilter(props(100, 1, false), jwt());
             assertThat(call(filter, request("POST", path)).reachedChain()).as(path).isTrue();
             assertThat(call(filter, request("POST", path)).reachedChain()).as(path).isFalse();
@@ -102,23 +102,23 @@ class RateLimitFilterTest {
     }
 
     @Test
-    @DisplayName("/auth/join 走独立档：额度按其自身阈值计，不打满登录档")
+    @DisplayName("/auth/v1/join 走独立档：额度按其自身阈值计，不打满登录档")
     void joinEntryUsesOwnQuota() throws Exception {
         RateLimitFilter filter = newFilter(props(100, 1, 3, false), jwt());
 
         for (int i = 0; i < 3; i++) {
-            assertThat(call(filter, request("POST", "/auth/join")).reachedChain()).as("第 %s 次", i + 1).isTrue();
+            assertThat(call(filter, request("POST", "/auth/v1/join")).reachedChain()).as("第 %s 次", i + 1).isTrue();
         }
-        Result fourth = call(filter, request("POST", "/auth/join"));
+        Result fourth = call(filter, request("POST", "/auth/v1/join"));
         assertThat(fourth.reachedChain()).isFalse();
         assertThat(fourth.response().getStatus()).isEqualTo(429);
 
         // 若两档共用计数，上面 3 次 join 早就把 loginLimit=1 打满了
-        assertThat(call(filter, request("POST", "/auth/login")).reachedChain()).isTrue();
+        assertThat(call(filter, request("POST", "/auth/v1/login")).reachedChain()).isTrue();
     }
 
     @Test
-    @DisplayName("爆破：同一 IP 并发 100 次 /auth/join，进入业务的严格等于 join 额度")
+    @DisplayName("爆破：同一 IP 并发 100 次 /auth/v1/join，进入业务的严格等于 join 额度")
     void concurrentBruteForceOnJoinIsCapped() throws Exception {
         int quota = 30;
         RateLimitFilter filter = newFilter(props(100, 10, quota, false), jwt());
@@ -132,7 +132,7 @@ class RateLimitFilterTest {
             for (int i = 0; i < threads; i++) {
                 futures.add(pool.submit(() -> {
                     start.await();
-                    return call(filter, request("POST", "/auth/join")).reachedChain();
+                    return call(filter, request("POST", "/auth/v1/join")).reachedChain();
                 }));
             }
             start.countDown();
@@ -157,12 +157,12 @@ class RateLimitFilterTest {
     void loginQuotaDoesNotConsumeGlobalQuota() throws Exception {
         RateLimitFilter filter = newFilter(props(2, 2, false), jwt());
 
-        call(filter, request("POST", "/auth/login"));
-        call(filter, request("POST", "/auth/login"));
-        assertThat(call(filter, request("POST", "/auth/login")).response().getStatus()).isEqualTo(429);
+        call(filter, request("POST", "/auth/v1/login"));
+        call(filter, request("POST", "/auth/v1/login"));
+        assertThat(call(filter, request("POST", "/auth/v1/login")).response().getStatus()).isEqualTo(429);
 
         // 若两侧共用计数，这里会是第 3 次 → 429
-        Result normal = call(filter, request("POST", "/order/submit"));
+        Result normal = call(filter, request("POST", "/order/v1/submit"));
         assertThat(normal.reachedChain()).isTrue();
     }
 
@@ -171,11 +171,11 @@ class RateLimitFilterTest {
     void countsByUserIdNotByIp() throws Exception {
         RateLimitFilter filter = newFilter(props(1, 1, false), jwt());
 
-        assertThat(call(filter, authed("/order/submit", 1L)).reachedChain()).isTrue();
-        assertThat(call(filter, authed("/order/submit", 1L)).reachedChain()).isFalse();
+        assertThat(call(filter, authed("/order/v1/submit", 1L)).reachedChain()).isTrue();
+        assertThat(call(filter, authed("/order/v1/submit", 1L)).reachedChain()).isFalse();
 
         // 同一来源 IP、不同用户：如果按 IP 计数会被上一条连累
-        assertThat(call(filter, authed("/order/submit", 2L)).reachedChain()).isTrue();
+        assertThat(call(filter, authed("/order/v1/submit", 2L)).reachedChain()).isTrue();
     }
 
     @Test
@@ -183,11 +183,11 @@ class RateLimitFilterTest {
     void sameUserSharesQuotaAcrossIps() throws Exception {
         RateLimitFilter filter = newFilter(props(1, 1, false), jwt());
 
-        MockHttpServletRequest first = authed("/order/submit", 7L);
+        MockHttpServletRequest first = authed("/order/v1/submit", 7L);
         first.addHeader("X-Real-IP", "1.1.1.1");
         assertThat(call(filter, first).reachedChain()).isTrue();
 
-        MockHttpServletRequest second = authed("/order/submit", 7L);
+        MockHttpServletRequest second = authed("/order/v1/submit", 7L);
         second.addHeader("X-Real-IP", "2.2.2.2");
         assertThat(call(filter, second).reachedChain()).isFalse();
     }
@@ -198,16 +198,16 @@ class RateLimitFilterTest {
         RateLimitFilter filter = newFilter(props(1, 1, false), jwt());
 
         // 同一个 remoteAddr（生产里恒为 127.0.0.1），但 X-Real-IP 不同 → 应各自独立
-        MockHttpServletRequest a = request("GET", "/menu");
+        MockHttpServletRequest a = request("GET", "/menu/v1");
         a.addHeader("X-Real-IP", "1.1.1.1");
         assertThat(call(filter, a).reachedChain()).isTrue();
 
-        MockHttpServletRequest b = request("GET", "/menu");
+        MockHttpServletRequest b = request("GET", "/menu/v1");
         b.addHeader("X-Real-IP", "2.2.2.2");
         assertThat(call(filter, b).reachedChain()).isTrue();
 
         // 回到第一个 IP，配额已用完
-        MockHttpServletRequest c = request("GET", "/menu");
+        MockHttpServletRequest c = request("GET", "/menu/v1");
         c.addHeader("X-Real-IP", "1.1.1.1");
         assertThat(call(filter, c).reachedChain()).isFalse();
     }
@@ -217,8 +217,8 @@ class RateLimitFilterTest {
     void anonymousFallsBackToRemoteAddr() throws Exception {
         RateLimitFilter filter = newFilter(props(1, 1, false), jwt());
 
-        assertThat(call(filter, request("GET", "/menu")).reachedChain()).isTrue();
-        assertThat(call(filter, request("GET", "/menu")).reachedChain()).isFalse();
+        assertThat(call(filter, request("GET", "/menu/v1")).reachedChain()).isTrue();
+        assertThat(call(filter, request("GET", "/menu/v1")).reachedChain()).isFalse();
     }
 
     @Test
@@ -227,20 +227,20 @@ class RateLimitFilterTest {
         RateLimitFilter filter = newFilter(props(1, 1, false), jwt());
 
         // 乱码令牌 —— 客户端被改、或前端把非 JWT 的东西塞进了 Authorization
-        MockHttpServletRequest garbage = request("GET", "/menu");
+        MockHttpServletRequest garbage = request("GET", "/menu/v1");
         garbage.addHeader("Authorization", "Bearer not.a.real.token");
         assertThat(call(filter, garbage).reachedChain()).isTrue();
 
         // 签名合法但已过期 —— 7 天不动小程序、token 自然过期的真实场景。
         // 若这里被当成独立用户，会绕过按 IP 的兜底；若 parse 抛异常，会变成 500。
-        MockHttpServletRequest expired = request("GET", "/menu");
+        MockHttpServletRequest expired = request("GET", "/menu/v1");
         expired.addHeader("Authorization", "Bearer " + expiredToken(9L));
         Result second = call(filter, expired);
         assertThat(second.response().getStatus()).isEqualTo(429);
         assertThat(second.reachedChain()).isFalse();
 
         // 有效令牌是另一个桶（u:9），不被上面占用的 IP 配额连累
-        MockHttpServletRequest valid = request("GET", "/menu");
+        MockHttpServletRequest valid = request("GET", "/menu/v1");
         valid.addHeader("Authorization", "Bearer " + jwt().issue(9L, "customer", 0));
         assertThat(call(filter, valid).reachedChain()).isTrue();
     }
@@ -253,7 +253,7 @@ class RateLimitFilterTest {
         RateLimitFilter filter = newFilter(props(1, 1, false), jwt());
 
         for (int i = 0; i < 5; i++) {
-            assertThat(call(filter, request("OPTIONS", "/order/submit")).reachedChain()).as("OPTIONS").isTrue();
+            assertThat(call(filter, request("OPTIONS", "/order/v1/submit")).reachedChain()).as("OPTIONS").isTrue();
             assertThat(call(filter, request("GET", "/health")).reachedChain()).as("/health").isTrue();
             assertThat(call(filter, request("GET", "/ready")).reachedChain()).as("/ready").isTrue();
             assertThat(call(filter, request("GET", "/favicon.ico")).reachedChain()).as("/favicon").isTrue();
@@ -261,7 +261,7 @@ class RateLimitFilterTest {
         }
 
         // 豁免路径没有占用配额：普通接口的第一次仍然放行
-        assertThat(call(filter, request("GET", "/menu")).reachedChain()).isTrue();
+        assertThat(call(filter, request("GET", "/menu/v1")).reachedChain()).isTrue();
     }
 
     // ---------------------------------------------------------------- 辅助

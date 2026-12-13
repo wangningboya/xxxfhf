@@ -171,7 +171,7 @@ Page({
 
   /** 探测后天菜单是否已发布，是才追加「后天」Tab（不占位不置灰，需求 4.5） */
   probeDayAfter(dayAfter, today, tomorrow) {
-    request({ url: '/menu?serveDate=' + dayAfter })
+    request({ url: '/menu/v1?serveDate=' + dayAfter })
       .then((menu) => {
         if ((menu.items || []).length && this.data.dates.length === 1) {
           this.setData({
@@ -259,7 +259,7 @@ Page({
       return Promise.resolve();
     }
     this.setData({ menuLoading: true });
-    return request({ url: '/menu?serveDate=' + date })
+    return request({ url: '/menu/v1?serveDate=' + date })
       .then((menu) => {
         const menuItems = (menu.items || []).map((item) => {
           // 库存展示：限量显示「已订 M / 共 N」并按 M/N 画进度条；
@@ -416,7 +416,7 @@ Page({
 
   loadAllCombos() {
     this.setData({ allLoading: true });
-    return request({ url: '/combo/all' })
+    return request({ url: '/combo/v1/all' })
       .then((list) => {
         const allItems = (list || []).map((item) => ({
           comboId: item.comboId,
@@ -549,7 +549,7 @@ Page({
     }
     this.setData({ reapplyLoading: true });
 
-    request({ url: '/auth/reapply', method: 'POST' })
+    request({ url: '/auth/v1/reapply', method: 'POST' })
       .then(() => {
         wx.showToast({ title: '已重新提交', icon: 'success' });
         return app.refreshMe();
@@ -689,7 +689,7 @@ Page({
         this.setData({ savingNickName: false });
         return;
       }
-      request({ url: '/auth/nickname', method: 'POST', data: { nickName } })
+      request({ url: '/auth/v1/nickname', method: 'POST', data: { nickName } })
         .then(() => app.refreshMe())
         .then((me) => {
           this.applyMe(me);

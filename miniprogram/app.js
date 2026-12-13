@@ -2,6 +2,7 @@ const { request, setToken, getToken, toastError } = require('./utils/request');
 const { getGroupEncrypted } = require('./utils/group-entry');
 const dict = require('./utils/dict');
 const privacy = require('./utils/privacy');
+const update = require('./utils/update');
 // 只读纯 storage 的链路状态，不含蓝牙 SDK
 const linkState = require('./utils/print/link-state');
 
@@ -104,6 +105,8 @@ App({
 
   onLaunch() {
     this.registerPrivacyListener();
+    // 版本更新提示：只在冷启动这一刻有效（微信不提供主动检查更新），必须挂在这里
+    update.watchUpdate();
     // 冷启动时蓝牙连接一定已经断了（进程被杀），把展示用的「已连接」复位：
     // 不复位的话工作台会拿 10 分钟内的旧状态显示绿灯，点打印才发现打不出来
     linkState.write({ connected: false, reconnecting: 0, lost: false });
@@ -240,7 +243,7 @@ App({
             reject({ message: LOGIN_FAILED });
             return;
           }
-          request({ url: '/auth/login', method: 'POST', data: { code: res.code }, auth: false })
+          request({ url: '/auth/v1/login', method: 'POST', data: { code: res.code }, auth: false })
             .then((data) => {
               if (!data.registered) {
                 // 没登记过不发令牌：建号只能发生在 joinByInvite / 群卡片登记里
@@ -305,7 +308,7 @@ App({
             return;
           }
           request({
-            url: '/auth/join',
+            url: '/auth/v1/join',
             method: 'POST',
             auth: false,
             data: Object.assign({ code: res.code }, credential),
@@ -325,7 +328,7 @@ App({
 
   /** 刷新当前用户状态（商家审核后用户无需重登即可看到变化）。 */
   refreshMe() {
-    return request({ url: '/auth/me' }).then((data) => {
+    return request({ url: '/auth/v1/me' }).then((data) => {
       // /auth/me 只发给已登记的号，所以这里补上 registered
       this.globalData.me = Object.assign({ registered: true }, data);
       return this.globalData.me;
@@ -431,7 +434,7 @@ App({
     if (fresh) {
       return Promise.resolve(this.globalData.config);
     }
-    return request({ url: '/config' })
+    return request({ url: '/config/v1' })
       .then((data) => {
         this.globalData.config = data || {};
         this.globalData.configLoaded = true;

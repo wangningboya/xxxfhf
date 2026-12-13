@@ -31,8 +31,8 @@ public class RegionController {
         this.regionService = regionService;
     }
 
-    /** 用户端：启用中的区域。 */
-    @GetMapping("/region/list")
+    /** 用户端：启用中的区域。带 v1 —— 顾客侧接口必须版本化；下面的 /admin/region/* 是商家侧，不带版本（见接口版本化方案） */
+    @GetMapping("/region/v1/list")
     public ApiResponse<List<Region>> listForUser() {
         return ApiResponse.ok(regionService.listEnabled());
     }

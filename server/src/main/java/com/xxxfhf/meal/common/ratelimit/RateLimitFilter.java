@@ -68,7 +68,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
      * <p>必须与 WebMvcConfig.WHITE_LIST 里的登录入口一致：这是「不带身份就能打、而且会写库或
      * 消耗微信接口配额」的入口。
      */
-    private static final Set<String> LOGIN_PATHS = Set.of("/auth/login", "/auth/admin/login");
+    private static final Set<String> LOGIN_PATHS = Set.of("/auth/v1/login", "/auth/v1/admin/login");
 
     /**
      * 首次登记入口（L2 独立档）。
@@ -76,7 +76,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
      * <p>它同样是免登录的，但一次进入要打 1 次 login + 1 次 join，和登录共用一个桶等于把额度对半砍。
      * 这是全站唯一会「凭一个猜测就写库」的入口，额度不能松，但要单独计。
      */
-    private static final String JOIN_PATH = "/auth/join";
+    private static final String JOIN_PATH = "/auth/v1/join";
 
     /** 日志去重表的兜底上限，正常流量远达不到 */
     private static final int MAX_LOG_MARKS = 5_000;

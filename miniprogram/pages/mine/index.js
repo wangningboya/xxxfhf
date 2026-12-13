@@ -246,7 +246,7 @@ Page({
   submitNick(nickName) {
     this.clearNickWait();
     this.setData({ nickPending: '', saving: true });
-    request({ url: '/auth/nickname', method: 'POST', data: { nickName } })
+    request({ url: '/auth/v1/nickname', method: 'POST', data: { nickName } })
       .then(() => app.refreshMe())
       .then((me) => {
         this.apply(me);
@@ -291,7 +291,7 @@ Page({
       return;
     }
     this.setData({ saving: true });
-    request({ url: '/auth/phone', method: 'POST', data: { phone } })
+    request({ url: '/auth/v1/phone', method: 'POST', data: { phone } })
       .then(() => app.refreshMe())
       .then((me) => {
         this.apply(me);
@@ -343,7 +343,7 @@ Page({
       wx.navigateTo({ url: '/pages/merchant/home' });
       return;
     }
-    request({ url: '/auth/admin/me', method: 'GET' })
+    request({ url: '/auth/v1/admin/me', method: 'GET' })
       .then((result) => {
         wx.setStorageSync(MERCHANT_KEY, {
           userId: result.userId,
@@ -387,7 +387,7 @@ Page({
     if (this.data.deleting) {
       return;
     }
-    request({ url: '/auth/delete-preview' })
+    request({ url: '/auth/v1/delete-preview' })
       .then((preview) => this.confirmDelete(preview))
       .catch((err) => app.toastError(err));
   },
@@ -427,7 +427,7 @@ Page({
 
   doDeleteAccount() {
     this.setData({ deleting: true });
-    request({ url: '/auth/delete', method: 'POST' })
+    request({ url: '/auth/v1/delete', method: 'POST' })
       .then(() => {
         // 令牌当场作废，本地状态一并清掉；然后去「已注销」页而不是回首页——
         // 首页会把注销后的微信当成一个没登记的新用户，立刻冲到填邀请码的页面

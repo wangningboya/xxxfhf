@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 但他们的新订单消息必须能读到。
  */
 @RestController
-@RequestMapping("/message")
+@RequestMapping("/message/v1")
 public class MessageController {
 
     private final MessageService messageService;

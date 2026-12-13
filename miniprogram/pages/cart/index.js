@@ -63,7 +63,7 @@ Page({
       }
       return;
     }
-    request({ url: '/menu' })
+    request({ url: '/menu/v1' })
       .then((menu) => {
         if (menu.serveDate !== this.data.serveDate) {
           cartUtil.clear();

@@ -24,7 +24,7 @@ import java.util.List;
  * **写**要求已审核通过 —— 否则待审核的人填完地址、商家还抽空确认了，最后下单才被拒（需求 4.17）。
  */
 @RestController
-@RequestMapping("/address")
+@RequestMapping("/address/v1")
 public class AddressController {
 
     private final AddressService addressService;

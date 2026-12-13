@@ -39,7 +39,7 @@ export const useAuthStore = defineStore('auth', {
     },
 
     async login(username, password) {
-      const result = await http.post('/auth/admin/login', { username, password });
+      const result = await http.post('/auth/v1/admin/login', { username, password });
       setToken(result.token);
       this.token = result.token;
       this.userId = result.userId;
@@ -55,7 +55,7 @@ export const useAuthStore = defineStore('auth', {
       if (!this.token) {
         return;
       }
-      const me = await http.get('/auth/admin/me');
+      const me = await http.get('/auth/v1/admin/me');
       this.userId = me.userId;
       this.username = me.username;
       this.displayName = me.displayName;

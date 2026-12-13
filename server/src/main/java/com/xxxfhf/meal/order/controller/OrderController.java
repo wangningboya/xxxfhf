@@ -26,7 +26,7 @@ import java.util.List;
  * 查询自己的订单只要求已准入 —— 待审核用户看不到下单按钮，但历史订单还得能看。
  */
 @RestController
-@RequestMapping("/order")
+@RequestMapping("/order/v1")
 public class OrderController {
 
     private final OrderService orderService;

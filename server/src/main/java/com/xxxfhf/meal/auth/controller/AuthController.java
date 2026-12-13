@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 需登录：准入绑定、昵称、手机号、当前状态、重新申请（都作用于当前令牌对应的用户）。
  */
 @RestController
-@RequestMapping("/auth")
+@RequestMapping("/auth/v1")
 public class AuthController {
 
     private final AuthService authService;

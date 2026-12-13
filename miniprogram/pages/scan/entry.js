@@ -142,7 +142,7 @@ Page({
           wx.reLaunch({ url: '/pages/no-access/index' });
           return null;
         }
-        return request({ url: '/order/by-no?orderNo=' + encodeURIComponent(this.orderNo) });
+        return request({ url: '/order/v1/by-no?orderNo=' + encodeURIComponent(this.orderNo) });
       })
       .then((order) => {
         if (order) {

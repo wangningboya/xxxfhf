@@ -54,7 +54,7 @@ Page({
         shopPhone: config.shopPhone || '',
       });
     });
-    request({ url: '/order/detail?orderId=' + this.data.orderId })
+    request({ url: '/order/v1/detail?orderId=' + this.data.orderId })
       .then((order) => {
         const lines = (order.items || []).map((item) => ({
           name: item.name,
@@ -146,7 +146,7 @@ Page({
    * 不该因为它拉不到就弹一个错误。
    */
   loadTimeline() {
-    request({ url: '/order/' + this.data.orderId + '/timeline' })
+    request({ url: '/order/v1/' + this.data.orderId + '/timeline' })
       .then((rows) => {
         const timeline = (rows || []).map((row) => ({
           id: row.id,
@@ -177,7 +177,7 @@ Page({
       .then((method) => {
         this.setData({ busy: true });
         return request({
-          url: '/order/claim-paid',
+          url: '/order/v1/claim-paid',
           method: 'POST',
           data: { orderId: this.data.orderId, payMethod: method },
         });
@@ -225,7 +225,7 @@ Page({
         }
         this.setData({ busy: true });
         request({
-          url: '/order/cancel',
+          url: '/order/v1/cancel',
           method: 'POST',
           data: { orderId: this.data.orderId, reason: res.content || '' },
         })

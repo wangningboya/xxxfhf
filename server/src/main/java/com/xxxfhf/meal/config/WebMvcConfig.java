@@ -22,7 +22,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     /** 免登录路径：登录与首次登记、健康检查、错误转发、图片静态资源 */
     private static final String[] WHITE_LIST = {
-            "/auth/login", "/auth/admin/login", "/auth/join",
+            "/auth/v1/login", "/auth/v1/admin/login", "/auth/v1/join",
             "/health", "/ready", "/error", "/upload/**"
     };
 

@@ -24,7 +24,7 @@ import java.util.List;
  * 给他看券只会引出「为什么有券下不了单」。
  */
 @RestController
-@RequestMapping("/coupon")
+@RequestMapping("/coupon/v1")
 public class CouponController {
 
     private final CouponService couponService;

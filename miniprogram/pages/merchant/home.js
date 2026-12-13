@@ -186,7 +186,7 @@ Page({
    * 新订单、取消申请这两类推送商家基本收不到（订阅消息要授权），这里才是主要提醒途径。
    */
   loadMessages() {
-    request({ url: '/message/summary?side=merchant' })
+    request({ url: '/message/v1/summary?side=merchant' })
       .then((data) => {
         const count = (data && data.unreadCount) || 0;
         this.setData({

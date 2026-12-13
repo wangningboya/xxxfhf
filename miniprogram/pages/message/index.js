@@ -123,7 +123,7 @@ Page({
     this.setData(first ? { loading: true } : { loadingMore: true });
 
     return request({
-      url: '/message/list?side=' + this.data.side + '&page=' + page + '&pageSize=' + PAGE_SIZE,
+      url: '/message/v1/list?side=' + this.data.side + '&page=' + page + '&pageSize=' + PAGE_SIZE,
     })
       .then((res) => {
         const list = (res.list || []).map(decorate);
@@ -160,7 +160,7 @@ Page({
     }
 
     const mark = item.unread
-      ? request({ url: '/message/' + item.id + '/read', method: 'POST' }).catch(() => {})
+      ? request({ url: '/message/v1/' + item.id + '/read', method: 'POST' }).catch(() => {})
       : Promise.resolve();
 
     mark.then(() => {
@@ -193,7 +193,7 @@ Page({
    * 就是给「积了一堆未读、懒得一条条点」用的，多一步确认等于多一道麻烦。
    */
   onReadAll() {
-    request({ url: '/message/read-all?side=' + this.data.side, method: 'POST' })
+    request({ url: '/message/v1/read-all?side=' + this.data.side, method: 'POST' })
       .then((count) => {
         if (!count) {
           wx.showToast({ title: '没有未读消息', icon: 'none' });

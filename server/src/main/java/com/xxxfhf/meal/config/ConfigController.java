@@ -87,8 +87,8 @@ public class ConfigController {
         this.objectMapper = objectMapper;
     }
 
-    /** 小程序读取店铺信息与截单时间等。需登录（不登录拿不到菜单也用不上）。 */
-    @GetMapping("/config")
+    /** 小程序读取店铺信息与截单时间等。需登录（不登录拿不到菜单也用不上）。带 v1 —— 顾客侧接口必须版本化；下面的 /admin/config 是商家侧，不带版本（见接口版本化方案） */
+    @GetMapping("/config/v1")
     public ApiResponse<Map<String, String>> publicConfig() {
         Map<String, String> all = configService.getAll();
         Map<String, String> result = new LinkedHashMap<>();

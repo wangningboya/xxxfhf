@@ -120,7 +120,7 @@ function shortTime(value) {
 function load() {
   loading.value = true;
   http
-    .get('/message/list', {
+    .get('/message/v1/list', {
       params: { side: 'merchant', page: page.value, pageSize },
     })
     .then((result) => {
@@ -144,7 +144,7 @@ function onOpen(row) {
     return;
   }
   const mark = row.unread
-    ? http.post('/message/' + row.id + '/read').catch(() => {})
+    ? http.post('/message/v1/' + row.id + '/read').catch(() => {})
     : Promise.resolve();
   if (!row.orderId) {
     ElMessage.warning('这条消息没有关联订单');
@@ -162,7 +162,7 @@ function onOpen(row) {
  */
 function onReadAll() {
   http
-    .post('/message/read-all', null, { params: { side: 'merchant' } })
+    .post('/message/v1/read-all', null, { params: { side: 'merchant' } })
     .then((count) => {
       if (!count) {
         ElMessage.info('没有未读消息');

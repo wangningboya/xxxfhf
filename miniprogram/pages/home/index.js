@@ -148,7 +148,7 @@ Page({
           serveTimeText: config.serveTimeText || '',
           cutoffTime: config.cutoffTime || '',
         });
-        return request({ url: '/menu?serveDate=' + serveDate });
+        return request({ url: '/menu/v1?serveDate=' + serveDate });
       })
       .then((menu) => {
         if (menu) {
@@ -207,7 +207,7 @@ Page({
    */
   loadOrderBar() {
     const serveDate = this.data.serveDate;
-    request({ url: '/order/mine?page=1&pageSize=20' })
+    request({ url: '/order/v1/mine?page=1&pageSize=20' })
       .then((result) => {
         const ACTIVE = ['pending_accept', 'accepted', 'ready'];
         const hit = (result.list || []).find(
@@ -274,7 +274,7 @@ Page({
    * 未登录时这里必然 401，同样什么都不做 —— 引导用户登录是 bootstrap 的职责。
    */
   loadMessages() {
-    request({ url: '/message/summary?side=user' })
+    request({ url: '/message/v1/summary?side=user' })
       .then((data) => {
         const count = (data && data.unreadCount) || 0;
         this.setData({
@@ -298,7 +298,7 @@ Page({
    * （引导登录是 bootstrap 的职责）。「我的优惠券」只返回本人券，无越权面。
    */
   loadCouponCount() {
-    request({ url: '/coupon/mine' })
+    request({ url: '/coupon/v1/mine' })
       .then((data) => {
         this.setData({ couponCount: Number((data && data.availableCount) || 0) });
       })

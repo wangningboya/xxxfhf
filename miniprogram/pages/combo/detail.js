@@ -50,7 +50,7 @@ Page({
     // 只读缓存会按 99 兜底，用户能一路加到 99，提交时才被服务端打回。
     Promise.all([
       app.loadConfig(),
-      request({ url: '/menu?serveDate=' + this.data.serveDate }),
+      request({ url: '/menu/v1?serveDate=' + this.data.serveDate }),
     ])
       .then(([, menu]) => {
         const item = (menu.items || []).find((it) => it.comboId === this.data.comboId);
@@ -70,7 +70,7 @@ Page({
 
   /** 从盒饭库加载：只渲染，不给下单 */
   loadFromAll() {
-    return request({ url: '/combo/all' })
+    return request({ url: '/combo/v1/all' })
       .then((list) => {
         const item = (list || []).find((it) => it.comboId === this.data.comboId);
         if (!item) {

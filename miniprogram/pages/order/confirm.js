@@ -179,7 +179,7 @@ Page({
       return Promise.resolve();
     }
     return request({
-      url: '/coupon/usable',
+      url: '/coupon/v1/usable',
       method: 'POST',
       data: { serveDate: this.data.serveDate, items },
     })
@@ -276,7 +276,7 @@ Page({
     if (!this.data.serveDate) {
       return;
     }
-    request({ url: '/menu' })
+    request({ url: '/menu/v1' })
       .then((menu) => {
         if (menu.serveDate !== this.data.serveDate) {
           cartUtil.clear();
@@ -373,7 +373,7 @@ Page({
     if (picked) {
       wx.removeStorageSync(SELECTED_ADDRESS_KEY);
     }
-    return request({ url: '/address/mine' })
+    return request({ url: '/address/v1/mine' })
       .then((list) => {
         const all = list || [];
         // 能不能用由服务端判定（审核状态 × 地址启用 × 区域启用），页面不再自己拼接判断
@@ -482,7 +482,7 @@ Page({
       couponItemId: this.data.couponItemId,
     };
 
-    request({ url: '/order', method: 'POST', data })
+    request({ url: '/order/v1', method: 'POST', data })
       .then((order) => {
         wx.hideLoading();
         cartUtil.clear();

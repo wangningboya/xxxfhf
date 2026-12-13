@@ -40,7 +40,7 @@ Page({
         shopPhone: config.shopPhone || '',
       });
     });
-    request({ url: '/order/detail?orderId=' + this.data.orderId })
+    request({ url: '/order/v1/detail?orderId=' + this.data.orderId })
       .then((order) => {
         const hint = payHint(order);
         this.setData({
@@ -73,7 +73,7 @@ Page({
       .then((method) => {
         this.setData({ claiming: true });
         return request({
-          url: '/order/claim-paid',
+          url: '/order/v1/claim-paid',
           method: 'POST',
           data: { orderId: this.data.orderId, payMethod: method },
         });

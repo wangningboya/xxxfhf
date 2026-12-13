@@ -33,7 +33,7 @@ Page({
     this.setData({ submitting: true });
 
     request({
-      url: '/auth/admin/login',
+      url: '/auth/v1/admin/login',
       method: 'POST',
       auth: false,
       data: { username, password },

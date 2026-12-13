@@ -92,7 +92,7 @@ Page({
 
   load() {
     this.setData({ loading: true });
-    return request({ url: '/coupon/mine' })
+    return request({ url: '/coupon/v1/mine' })
       .then((data) => {
         // 接口字段名是 unused / used / expired（接口契约，小写），页面内部键用大写的枚举值
         const all = {
