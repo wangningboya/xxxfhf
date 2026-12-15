@@ -236,13 +236,13 @@
 }
 
 .accept {
-  flex: 1;
+  flex: 1 1 auto;
   margin-left: 16rpx;
 }
 
 /* 批量拒单：挨着接单按钮，红底白字，勾选后才有 */
 .reject {
-  flex: 1;
+  flex: 1 1 auto;
   margin-left: 16rpx;
 }
 

@@ -98,7 +98,7 @@
 }
 
 .bottom-bar .btn {
-  flex: 1;
+  flex: 1 1 auto;
   margin-left: 16rpx;
 }
 

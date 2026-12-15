@@ -121,8 +121,9 @@
   letter-spacing: 6rpx;
 }
 
+/* flex 基准用 auto：5 个按钮并排时文字宽度是底线，放不下整颗换行，不把字压成一行一个 */
 .bottom-bar .btn {
-  flex: 1;
+  flex: 1 1 auto;
   margin-left: 16rpx;
 }
 

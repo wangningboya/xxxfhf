@@ -171,6 +171,9 @@ page {
   background: #ffffff;
   box-shadow: 0 -2rpx 12rpx rgba(0, 0, 0, 0.06);
   display: flex;
+  /* 按钮多到一行放不下时整颗排到第二行，而不是把文字压成一行一个字溢出按钮 */
+  flex-wrap: wrap;
+  row-gap: 16rpx;
   align-items: center;
   padding: 20rpx 24rpx;
   box-sizing: border-box;
