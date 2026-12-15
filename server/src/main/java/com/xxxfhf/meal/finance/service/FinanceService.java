@@ -418,6 +418,9 @@ public class FinanceService {
 
         List<DetailExcelRow> detailRows = new ArrayList<>();
         for (Order order : ordersOf(date)) {
+            // 优惠只在用了券时有值；实收只在钱真进过口袋时有值。
+            // 留空而不是写 0：空是「没有这回事」，0 会被读成「优惠了 0 元 / 一分没收」
+            boolean cameIn = MoneyCalc.moneyCameIn(order);
             detailRows.add(new DetailExcelRow(order.getOrderNo(),
                     order.getAddressSnapshot() == null ? null : order.getAddressSnapshot().contactName(),
                     "pickup".equals(order.getDeliveryType()) ? "自取" : "配送",
@@ -427,7 +430,9 @@ public class FinanceService {
                     PayStatus.REFUNDED.equals(order.getPayStatus())
                             ? yuan(MoneyCalc.refundedAmount(order)) : "",
                     order.getRefundRemark() == null ? "" : order.getRefundRemark(),
-                    itemsSummary(order)));
+                    itemsSummary(order),
+                    order.discountOrZero() > 0 ? yuan(order.discountOrZero()) : "",
+                    cameIn ? yuan(MoneyCalc.receivedAmount(order)) : ""));
         }
 
         // 渠道表（P0-2 / FR-05）：合计行与「净已收」并列，这张表才能自己证明对错。
@@ -720,13 +725,20 @@ public class FinanceService {
         @ExcelProperty("盒饭明细")
         @ColumnWidth(36)
         private String items;
+        // 券上线后「金额」是券后应付：优惠与实收**往后追加**，不动旧列序 ——
+        // 会计手里有按列位置取数的旧表，插列会让公式全部错位
+        @ExcelProperty("优惠（元）")
+        private String discountAmount;
+        @ExcelProperty("实收（元）")
+        private String receivedAmount;
 
         public DetailExcelRow() {
         }
 
         public DetailExcelRow(String orderNo, String contactName, String deliveryType,
                               String statusLabel, String payStatusLabel, String amount,
-                              String refundAmount, String refundRemark, String items) {
+                              String refundAmount, String refundRemark, String items,
+                              String discountAmount, String receivedAmount) {
             this.orderNo = orderNo;
             this.contactName = contactName;
             this.deliveryType = deliveryType;
@@ -736,6 +748,8 @@ public class FinanceService {
             this.refundAmount = refundAmount;
             this.refundRemark = refundRemark;
             this.items = items;
+            this.discountAmount = discountAmount;
+            this.receivedAmount = receivedAmount;
         }
 
         public String getOrderNo() {
@@ -772,6 +786,14 @@ public class FinanceService {
 
         public String getItems() {
             return items;
+        }
+
+        public String getDiscountAmount() {
+            return discountAmount;
+        }
+
+        public String getReceivedAmount() {
+            return receivedAmount;
         }
     }
 
