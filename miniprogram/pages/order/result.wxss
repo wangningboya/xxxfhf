@@ -96,6 +96,12 @@ page {
   color: #e8442e;
 }
 
+/* 优惠金额：橙色，与顾客端详情页的 sum-discount 同色 */
+.row-discount {
+  color: #d97600;
+  font-weight: 600;
+}
+
 .call-line {
   display: flex;
   align-items: center;

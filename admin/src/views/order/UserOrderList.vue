@@ -174,6 +174,19 @@
               {{ detail.order.payStatusLabel }}
             </el-tag>
           </el-descriptions-item>
+          <!--
+            券：「应付金额」是券后价，光看它会把「用户明明下了 15 的单」当成录错。
+            有券才多这一行，没券的单不摆一堆 ¥0.00（口径与订单管理详情一致）。
+          -->
+          <el-descriptions-item v-if="detail.order.discountAmount > 0" label="优惠券" :span="2">
+            <div class="coupon-line">
+              <b>{{ detail.order.couponName || '优惠券' }}</b>
+              抵扣 ¥{{ yuan(detail.order.discountAmount) }}
+              <span class="muted-coupon">
+                原价 ¥{{ yuan(detail.order.originalAmount) }} → 应付 ¥{{ yuan(detail.order.totalAmount) }}
+              </span>
+            </div>
+          </el-descriptions-item>
           <el-descriptions-item label="应付金额">¥{{ yuan(detail.order.totalAmount) }}</el-descriptions-item>
           <el-descriptions-item label="实收">
             {{ detail.order.receivedAmount == null ? '—' : '¥' + yuan(detail.order.receivedAmount) }}
@@ -784,5 +797,13 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* 券信息：一行主文案 + 一句小字解释「为什么应付比原价少」，不新开一行把抽屉撑高 */
+.muted-coupon {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #909399;
+  word-break: break-all;
 }
 </style>

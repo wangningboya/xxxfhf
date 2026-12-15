@@ -13,7 +13,7 @@ spring:
     # 本地启动前先设 APP_DB_PASSWORD，或执行 deploy 目录下的本地启动脚本。
     url: "${APP_DB_URL:jdbc:mysql://127.0.0.1:3306/xxxfhf?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}"
     username: ${APP_DB_USER:xxxfhf}
-    password: ${APP_DB_PASSWORD:}
+    password: ${APP_DB_PASSWORD:xxxfhf}
 
 mybatis-plus:
   configuration:
@@ -29,12 +29,12 @@ logging:
 
 app:
   jwt:
-    secret: ${APP_JWT_SECRET:}
+    secret: ${APP_JWT_SECRET:12345678123456781234567812345678}
   wx:
-    app-id: ${APP_WX_APP_ID:}
-    app-secret: ${APP_WX_APP_SECRET:}
+    app-id: ${APP_WX_APP_ID:wx9b4dc7e1a055988f}
+    app-secret: ${APP_WX_APP_SECRET:5d9d716efb230386835807245e4b9f6a}
   upload:
     dir: ${APP_UPLOAD_DIR:./data/upload}
   web:
     # 仅网页后台本地开发需要；生产同域反代，见 application-prod.yml
-    allowed-origins: ${APP_ALLOWED_ORIGINS:http://localhost:5173}
+    allowed-origins: ${APP_ALLOWED_ORIGINS:http://localhost:5174}

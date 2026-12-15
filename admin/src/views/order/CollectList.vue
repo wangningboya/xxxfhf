@@ -27,7 +27,13 @@
         <template #default="{ row }">{{ row.order.serveDate }}</template>
       </el-table-column>
       <el-table-column label="金额" width="90" align="right">
-        <template #default="{ row }">¥{{ yuan(row.order.totalAmount) }}</template>
+        <template #default="{ row }">
+          ¥{{ yuan(row.order.totalAmount) }}
+          <!-- 应收是券后价：标出券，否则催收时拿原价核账会以为少记了钱（口径与另两个订单页一致） -->
+          <div v-if="row.order.discountAmount > 0" class="muted">
+            券 −¥{{ yuan(row.order.discountAmount) }}
+          </div>
+        </template>
       </el-table-column>
       <el-table-column label="取送" width="80">
         <template #default="{ row }">
@@ -92,6 +98,10 @@
         </template>
         <template v-else>顾客没有申报付款方式，请选择实际收到的。</template>
       </div>
+      <div class="pay-amount">
+        应收 <b>¥{{ yuan(payAmount) }}</b>
+        <span v-if="payDiscount > 0" class="muted">（已用券抵扣 ¥{{ yuan(payDiscount) }}）</span>
+      </div>
       <el-radio-group v-model="payMethod">
         <el-radio v-for="item in payMethodOptions" :key="item.value" :label="item.value">
           {{ item.label }}
@@ -128,6 +138,9 @@ const total = ref(0);
 const payDialog = ref(false);
 const paying = ref(false);
 const payTargetId = ref(null);
+/** 应收金额（分，券后）与券抵金额：只用于弹窗提示，不改任何计算 */
+const payAmount = ref(0);
+const payDiscount = ref(0);
 const payMethod = ref('');
 const claimedMethod = ref('');
 /** 权限只决定按钮显不显示；真正的拦截在服务端 */
@@ -197,6 +210,10 @@ function load() {
 
 function openPay(row) {
   payTargetId.value = row.order.orderId;
+  // 弹窗里要显示「该收多少」：应收是券后价，有券必须连券一起摆出来，
+  // 否则收银的拿菜单原价去收，会多收顾客的钱
+  payAmount.value = row.order.totalAmount;
+  payDiscount.value = row.order.discountAmount || 0;
   // 只有「用户声称已付款」才有申报值可带出；未收款的单上没有申报值
   claimedMethod.value =
     row.order.payStatus === 'claimed' && row.order.payMethod ? row.order.payMethod : '';
@@ -265,6 +282,13 @@ onMounted(load);
   margin-bottom: 12px;
   color: #606266;
   font-size: 13px;
+}
+.pay-amount {
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.pay-amount b {
+  font-size: 18px;
 }
 .empty {
   padding: 24px 0;

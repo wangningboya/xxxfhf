@@ -90,6 +90,11 @@
   padding: 10rpx 0;
 }
 
+/* 优惠行：橙色，与订单详情、收银口径同色 */
+.result-coupon {
+  color: #d97600;
+}
+
 .result-items {
   margin-top: 16rpx;
   padding-top: 16rpx;

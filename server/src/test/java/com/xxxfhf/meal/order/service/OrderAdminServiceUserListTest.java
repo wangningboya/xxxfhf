@@ -104,7 +104,8 @@ class OrderAdminServiceUserListTest {
     void setUp() {
         service = new OrderAdminService(orderMapper, orderService, userMapper, clock,
                 notifyService, statusLogService, statusLogMapper, dictService, printService,
-                configService, appProperties, snapshotService, couponSettleService);
+                configService, appProperties, snapshotService, couponSettleService,
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponService.class));
 
         // lenient：起止颠倒那条用例根本走不到订单表，
         // 严格桩会把「我压根没打算让它被调用」判成失败

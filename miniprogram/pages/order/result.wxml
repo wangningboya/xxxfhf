@@ -38,6 +38,11 @@
       <text class="row-label">取餐点</text>
       <text class="row-value row-address">{{shopAddress}}</text>
     </view>
+    <!-- 有券才显示：不渲染一行恒为 ¥0 的「优惠」，口径与订单详情一致 -->
+    <view class="row" wx:if="{{discountText}}">
+      <text class="row-label">优惠{{couponName ? '（' + couponName + '）' : ''}}</text>
+      <text class="row-value row-discount">−¥{{discountText}}</text>
+    </view>
     <view class="row">
       <text class="row-label">应付金额</text>
       <text class="row-amount">¥{{totalText}}</text>

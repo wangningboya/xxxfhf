@@ -14,6 +14,8 @@ Page({
     focused: true,
     result: null,
     resultTotalText: '',
+    /** 本单优惠额（元），只在真用了券时有值 */
+    resultDiscountText: '',
     submitting: false,
   },
 
@@ -97,6 +99,8 @@ Page({
         this.setData({
           result: order,
           resultTotalText: yuan(order.totalAmount),
+          // 有券的单：核销时往往要当面收钱，必须看到券后价是怎么来的
+          resultDiscountText: order.discountAmount ? yuan(order.discountAmount) : '',
           code: '',
           boxes: ['', '', '', ''],
           active: 0,

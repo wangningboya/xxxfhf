@@ -46,6 +46,9 @@ Page({
         this.setData({
           order,
           totalText: yuan(order.totalAmount),
+          // 优惠：刚用完券的顾客最想确认「省了多少、付多少」；未用券整行不渲染
+          couponName: order.couponName || '',
+          discountText: order.discountAmount ? yuan(order.discountAmount) : '',
           claimed: order.payStatus === 'claimed' || order.payStatus === 'paid',
           payText: hint.text,
           payTone: hint.tone,

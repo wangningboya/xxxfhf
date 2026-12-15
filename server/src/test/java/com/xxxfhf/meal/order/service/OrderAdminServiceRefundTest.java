@@ -94,7 +94,8 @@ class OrderAdminServiceRefundTest {
         service = new OrderAdminService(orderMapper, orderService, userMapper, clock,
                 notifyService, statusLogService, statusLogMapper, dictService, printService,
                 configService, appProperties, snapshotService,
-                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class));
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponSettleService.class),
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponService.class));
 
         order = new Order();
         order.setId(ORDER_ID);

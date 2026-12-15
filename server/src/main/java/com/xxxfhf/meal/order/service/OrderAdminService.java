@@ -88,6 +88,9 @@ public class OrderAdminService {
      */
     private final com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService;
 
+    /** 券名反查（退款台账展示用）：只读查询，不参与券状态流转；只在 discount_amount > 0 时调 */
+    private final com.xxxfhf.meal.coupon.service.CouponService couponService;
+
     public OrderAdminService(OrderMapper orderMapper, OrderService orderService,
                              UserMapper userMapper, ServeDateClock clock,
                              NotifyService notifyService, OrderStatusLogService statusLogService,
@@ -95,7 +98,8 @@ public class OrderAdminService {
                              PrintService printService, ConfigService configService,
                              AppProperties appProperties,
                              com.xxxfhf.meal.finance.service.FinanceSnapshotService snapshotService,
-                             com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService) {
+                             com.xxxfhf.meal.coupon.service.CouponSettleService couponSettleService,
+                             com.xxxfhf.meal.coupon.service.CouponService couponService) {
         this.orderMapper = orderMapper;
         this.orderService = orderService;
         this.userMapper = userMapper;
@@ -110,6 +114,7 @@ public class OrderAdminService {
         // 结账后的每一次金额变化都要留痕（P0-1）：未结账的日子它直接 return，零成本
         this.snapshotService = snapshotService;
         this.couponSettleService = couponSettleService;
+        this.couponService = couponService;
     }
 
     /* ==================== 查询 ==================== */
@@ -1405,6 +1410,10 @@ public class OrderAdminService {
                     order.getAddressSnapshot() == null ? null : order.getAddressSnapshot().contactName(),
                     order.getServeDate() == null ? null : order.getServeDate().toString(),
                     total,
+                    order.discountOrZero(),
+                    order.originalAmount(),
+                    // 券名只在真用了券时才查：绝大多数退款单不用券，列表不因此多一次查询
+                    order.discountOrZero() > 0 ? couponService.nameOfOrder(order.getId()) : null,
                     refunded ? actual : null,
                     diff,
                     order.getRefundMethod(),
@@ -1448,6 +1457,10 @@ public class OrderAdminService {
                     row.serveDate() == null ? "" : row.serveDate(),
                     row.contactName() == null ? "自取顾客" : row.contactName(),
                     yuan(row.totalAmount()),
+                    // 券名与原价只在用了券时有值：一张表只说「订单金额」会把券后价当录错
+                    row.couponName() == null
+                            ? "" : row.couponName() + "（−" + yuan(row.discountAmount()) + "）",
+                    row.discountAmount() > 0 ? yuan(row.originalAmount()) : "",
                     row.refundAmount() == null ? "" : yuan(row.refundAmount()),
                     row.diff() == 0 ? "" : yuan(row.diff()),
                     row.refundReasonLabel() == null ? "未记录" : row.refundReasonLabel(),
@@ -1666,13 +1679,18 @@ public class OrderAdminService {
     /**
      * 退款台账的一行（P0-3）。
      *
+     * @param totalAmount    订单合计（券后应付）：应退的口径
+     * @param discountAmount 优惠金额（分），未用券为 0；与原价并列，解释「为什么合计比菜单价少」
+     * @param originalAmount 原价（分）= 商品 + 规格 + 配送，只供展示，不参与任何账务计算
+     * @param couponName     本单用的券名；未用券或券模板已删时为 null，前端整块不渲染
      * @param refundAmount      实退金额；待退的单为 null（还没退）
      * @param diff              应退 − 实退，已退的单才有值
      * @param pendingDays       挂了几天，从进入待退款算起；已退的单为 0
      * @param diffUnexplained   少退了钱且没写备注：这是月底最容易被追问的一行，页面标黄
      */
     public record RefundRow(Long orderId, String orderNo, String contactName, String serveDate,
-                            int totalAmount, Integer refundAmount, int diff,
+                            int totalAmount, int discountAmount, int originalAmount, String couponName,
+                            Integer refundAmount, int diff,
                             String refundMethod, String refundMethodLabel,
                             String refundReason, String refundReasonLabel,
                             String refundRemark, String payStatus, String payStatusLabel,
@@ -1695,6 +1713,10 @@ public class OrderAdminService {
         private String contactName;
         @com.alibaba.excel.annotation.ExcelProperty("订单金额")
         private String totalAmount;
+        @com.alibaba.excel.annotation.ExcelProperty("优惠券")
+        private String coupon;
+        @com.alibaba.excel.annotation.ExcelProperty("原价")
+        private String originalAmount;
         @com.alibaba.excel.annotation.ExcelProperty("实退金额")
         private String refundAmount;
         @com.alibaba.excel.annotation.ExcelProperty("差额")
@@ -1719,7 +1741,8 @@ public class OrderAdminService {
         }
 
         public RefundExcelRow(String orderNo, String serveDate, String contactName,
-                              String totalAmount, String refundAmount, String diff,
+                              String totalAmount, String coupon, String originalAmount,
+                              String refundAmount, String diff,
                               String refundReason, String refundMethod, String refundRemark,
                               String payStatus, String pending, String refundedDate,
                               String operatorName) {
@@ -1727,6 +1750,8 @@ public class OrderAdminService {
             this.serveDate = serveDate;
             this.contactName = contactName;
             this.totalAmount = totalAmount;
+            this.coupon = coupon;
+            this.originalAmount = originalAmount;
             this.refundAmount = refundAmount;
             this.diff = diff;
             this.refundReason = refundReason;
@@ -1756,6 +1781,14 @@ public class OrderAdminService {
 
         public String getRefundAmount() {
             return refundAmount;
+        }
+
+        public String getCoupon() {
+            return coupon;
+        }
+
+        public String getOriginalAmount() {
+            return originalAmount;
         }
 
         public String getDiff() {

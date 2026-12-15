@@ -37,10 +37,16 @@
       </view>
       <view class="item-price">¥{{item.priceText}}</view>
     </view>
+    <!-- 优惠行只在真用券时渲染：一行恒为 ¥0 的「优惠」只会让人以为有活动（口径与顾客端详情一致） -->
+    <view class="total-row" wx:if="{{discountText}}">
+      <text>优惠{{couponName ? '（' + couponName + '）' : ''}}</text>
+      <text class="discount-amount">−¥{{discountText}}</text>
+    </view>
     <view class="total-row">
       <text>合计</text>
       <text class="total-amount">¥{{totalText}}</text>
     </view>
+    <view class="total-note" wx:if="{{discountText}}">原价 ¥{{originalText}}，优惠 ¥{{discountText}}</view>
   </view>
 
   <view class="card">

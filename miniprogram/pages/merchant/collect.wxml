@@ -19,6 +19,11 @@
       <text class="amount">¥{{item.amountText}}</text>
     </view>
 
+    <!-- 有券才显示：应收是券后价，口径与网页后台待收款一致 -->
+    <view class="item-line muted" wx:if="{{item.couponText}}">
+      <text>{{item.couponText}}</text>
+    </view>
+
     <view class="item-line muted">
       <text>{{item.order.serveDate}} · {{item.order.deliveryType === 'delivery' ? '配送' : '自取'}}</text>
       <text class="{{item.claimed ? 'pay-claimed' : 'pay-unpaid'}}">{{item.order.payStatusLabel}}</text>

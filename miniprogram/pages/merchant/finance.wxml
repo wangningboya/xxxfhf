@@ -50,6 +50,7 @@
         <text class="line-no">{{item.orderNo}}</text>
         <text class="line-amount">¥{{item.totalText}}</text>
       </view>
+      <view class="muted" wx:if="{{item.couponText}}">{{item.couponText}}</view>
       <view class="muted">{{item.contactName}} · {{item.deliveryType}}</view>
       <view class="muted">{{item.statusLabel}} / {{item.payStatusLabel}}</view>
       <view class="muted">{{item.items}}</view>

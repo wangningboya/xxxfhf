@@ -53,6 +53,11 @@ Page({
           return Object.assign({}, row, {
             order,
             amountText: yuan(order.totalAmount),
+            // 有券的单：应收是券后价，催收时不摆出券会拿原价当成少收了钱
+            couponText: order.discountAmount > 0
+              ? (order.couponName ? '券「' + order.couponName + '」' : '券')
+                + ' −¥' + yuan(order.discountAmount)
+              : '',
             overdueText: days === 0 ? '当天' : days + ' 天',
             overdueClass: days >= 3 ? 'late-red' : days >= 1 ? 'late-warn' : 'late-ok',
             // 用户在「我已完成付款」里申报过方式；未申报（现金单）为空

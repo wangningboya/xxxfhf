@@ -37,8 +37,15 @@
       <el-table-column label="供餐日" width="105">
         <template #default="{ row }">{{ row.serveDate || '—' }}</template>
       </el-table-column>
-      <el-table-column label="应退" width="95" align="right">
-        <template #default="{ row }">¥{{ yuan(row.totalAmount) }}</template>
+      <el-table-column label="应退" width="130" align="right">
+        <template #default="{ row }">
+          ¥{{ yuan(row.totalAmount) }}
+          <!-- 有券才标：应退是券后价，不写券名/原价，月底对账会拿菜单价当成少记了钱（口径与订单管理一致） -->
+          <div v-if="row.discountAmount > 0" class="muted">
+            券{{ row.couponName ? '「' + row.couponName + '」' : '' }} −¥{{ yuan(row.discountAmount) }}
+          </div>
+          <div v-if="row.discountAmount > 0" class="muted">原价 ¥{{ yuan(row.originalAmount) }}</div>
+        </template>
       </el-table-column>
       <el-table-column label="实退" width="95" align="right">
         <template #default="{ row }">

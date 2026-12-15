@@ -103,7 +103,8 @@ class OrderAdminServiceCancelRequestTest {
     void setUp() {
         service = new OrderAdminService(orderMapper, orderService, userMapper, clock,
                 notifyService, statusLogService, statusLogMapper, dictService, printService,
-                configService, appProperties, snapshotService, couponSettleService);
+                configService, appProperties, snapshotService, couponSettleService,
+                org.mockito.Mockito.mock(com.xxxfhf.meal.coupon.service.CouponService.class));
 
         order = new Order();
         order.setId(ORDER_ID);

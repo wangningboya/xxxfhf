@@ -118,6 +118,8 @@ Page({
           statusLabel: row.statusLabel,
           payStatusLabel: row.payStatusLabel,
           totalText: yuan(row.totalAmount),
+          // totalAmount 是券后价：服务端带了 discountAmount，有券不摆出来「15 变 12」说不清
+          couponText: row.discountAmount > 0 ? '券 −¥' + yuan(row.discountAmount) : '',
           items: row.items,
         }));
         this.setData({ detail, detailLoading: false });

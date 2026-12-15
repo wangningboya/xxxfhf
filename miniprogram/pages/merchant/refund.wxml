@@ -39,6 +39,12 @@
       <text class="amount">¥{{item.totalText}}</text>
     </view>
 
+    <!-- 有券才显示：应退是券后价，口径与网页后台退款台账一致 -->
+    <view class="item-line muted" wx:if="{{item.couponText}}">
+      <text>{{item.couponText}}</text>
+      <text>原价 ¥{{item.originalText}}</text>
+    </view>
+
     <view class="item-line muted">
       <text>供餐日 {{item.serveDate}}</text>
       <text>{{item.payStatusLabel}}</text>

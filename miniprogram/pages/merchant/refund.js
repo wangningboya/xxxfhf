@@ -89,6 +89,11 @@ Page({
     return Object.assign({}, row, {
       // 待退：应退 = 订单合计（还没退过）；已退：应退仍是合计，实退是 refundAmount
       totalText: yuan(row.totalAmount),
+      // 有券的单：应退是券后价，摆出券名/原价，月底对账不拿菜单价当成少记了钱
+      couponText: row.discountAmount > 0
+        ? (row.couponName ? '券「' + row.couponName + '」' : '券') + ' −¥' + yuan(row.discountAmount)
+        : '',
+      originalText: row.discountAmount > 0 ? yuan(row.originalAmount) : '',
       refundText: row.refundAmount == null ? '' : yuan(row.refundAmount),
       diffText: row.diff ? yuan(row.diff) : '',
       // 挂了多久：当天叫「今天」，超过阈值的由服务端标 overdue

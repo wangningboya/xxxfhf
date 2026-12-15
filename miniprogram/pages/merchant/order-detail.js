@@ -14,6 +14,11 @@ Page({
     order: null,
     lines: [],
     totalText: '0.00',
+    /** 优惠（元）与券名：只在真用了券时有值，未用券整行不渲染 */
+    discountText: '',
+    couponName: '',
+    /** 优惠前原价（元），用券单才展示 */
+    originalText: '',
     /** 实际退款额（元），只在「已退款」时有值 */
     refundText: '',
     busy: false,
@@ -93,6 +98,11 @@ Page({
           order,
           lines,
           totalText: yuan(order.totalAmount),
+          // 优惠与顾客端详情同口径（OrderView 共用字段）：券名由服务端反查，
+          // 只有真用了券 discountText 才有值，前端整行不渲染「优惠 ¥0」
+          couponName: order.couponName || '',
+          discountText: order.discountAmount ? yuan(order.discountAmount) : '',
+          originalText: yuan(order.originalAmount),
           printRecords,
           printable: order.status !== 'cancelled'
             && order.payStatus !== 'refunded'
