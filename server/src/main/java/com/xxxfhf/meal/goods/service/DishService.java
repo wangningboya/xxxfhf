@@ -124,10 +124,11 @@ public class DishService {
             dish.setCategoryCode(dictService.requireValue(
                     DictCodes.DISH_CATEGORY, "原料分类", cmd.categoryCode(), "保存菜品"));
         }
-        // 成本是**整体覆盖**，不是「传了才改」：前台表单每次都带这个字段，
+        // 成本是**整体覆盖**，不是「传了才改」：两个前端入口（后台 DishList.vue
+        // 编辑抽屉、小程序 dishes.js 表单，后者 v3.124 起）保存时都始终携带这个字段，
         // 清空输入框就是要清掉成本，若按「null = 不动」处理，成本就永远删不掉了。
-        // 与 categoryCode / sort 的取舍相反，是因为那两项有「不传 = 不改」的必要
-        // （外部调用可能只想改个名字），而成本只有这一个入口。
+        // 与 categoryCode / sort 的取舍相反，是因为那两项有「不传 = 不改」的必要。
+        // v3.124 之前小程序保存不传本字段，每次在小程序改菜名都会把成本清成「未录」。
         if (creating) {
             dish.setCostPrice(newCost);
             dishMapper.insert(dish);

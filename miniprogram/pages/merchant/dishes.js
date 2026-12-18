@@ -1,11 +1,14 @@
 const app = getApp();
 const { request } = require('../../utils/request');
+const { yuan } = require('../../utils/format');
 
 /**
  * 菜品库（F-H10）：原料菜维护。
  *
  * 菜品没有价格 —— 价格只在盒饭上，散菜不单独售卖。菜品也不配图：
- * 照片只属于盒饭封面，本页只有名称与排序。
+ * 照片只属于盒饭封面。单份成本（需求 4.24「成本谁能看」）与本页列表 / 新增 / 编辑
+ * 三处同口径：0 = 真的不要钱，留空 = 未录；成本变更历史与补录只在网页后台。
+ * 保存必须始终携带 costPrice —— 服务端是整体覆盖语义，不传等于清空成本。
  */
 Page({
   data: {
@@ -55,7 +58,15 @@ Page({
     const kw = encodeURIComponent(this.data.keyword || '');
     const status = this.data.status ? '&status=' + this.data.status : '';
     request({ url: '/admin/dish/list?keyword=' + kw + status })
-      .then((list) => this.setData({ dishes: list || [], loading: false }))
+      .then((list) => {
+        // 未录成本不显示 ¥0.00 —— 0 是「真的不要钱」，空是「还不知道」（需求 4.24）
+        const dishes = (list || []).map((dish) => ({
+          ...dish,
+          costText: dish.costPrice === null || dish.costPrice === undefined
+            ? '未录' : '¥' + yuan(dish.costPrice),
+        }));
+        this.setData({ dishes, loading: false });
+      })
       .catch((err) => {
         this.setData({ loading: false });
         app.toastError(err);
@@ -69,7 +80,7 @@ Page({
 
   onNew() {
     this.setData({
-      form: { id: '', name: '', sort: this.data.dishes.length + 1 },
+      form: { id: '', name: '', costYuan: '', sort: this.data.dishes.length + 1 },
       keyboardHeight: 0,
     });
   },
@@ -83,6 +94,7 @@ Page({
       form: {
         id: dish.id,
         name: dish.name,
+        costYuan: dish.costPrice === null || dish.costPrice === undefined ? '' : yuan(dish.costPrice),
         sort: dish.sort || 0,
       },
       keyboardHeight: 0,
@@ -112,6 +124,17 @@ Page({
       wx.showToast({ title: '请填写菜品名称', icon: 'none' });
       return;
     }
+    // 成本按元输入、按分提交（与服务端 0~99999 分对齐）；
+    // 无论留没留都带上：整体覆盖语义，留空 = 主动清空成本
+    let costPrice = null;
+    if (form.costYuan !== '' && form.costYuan !== null && form.costYuan !== undefined) {
+      const n = Number(form.costYuan);
+      if (isNaN(n) || n < 0 || n > 999.99) {
+        wx.showToast({ title: '单份成本需在 0 ~ 999.99 元之间', icon: 'none' });
+        return;
+      }
+      costPrice = Math.round(n * 100);
+    }
     this.setData({ saving: true });
     request({
       url: '/admin/dish/save',
@@ -120,6 +143,7 @@ Page({
         id: form.id || null,
         name: form.name.trim(),
         sort: form.sort === '' ? null : Number(form.sort),
+        costPrice,
       },
     })
       .then(() => {

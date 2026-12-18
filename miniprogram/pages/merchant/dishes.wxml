@@ -20,7 +20,7 @@
           {{item.name}}
           <text class="badge {{item.status === 'enabled' ? 'badge-on' : ''}}">{{item.status === 'enabled' ? '启用' : '停用'}}</text>
         </view>
-        <view class="muted">排序 {{item.sort || 0}}</view>
+        <view class="muted">排序 {{item.sort || 0}} · 单份成本 {{item.costText}}</view>
       </view>
     </view>
     <view class="ops">
@@ -51,6 +51,12 @@
       <text class="field-label">名称</text>
       <input class="field-input" placeholder="如：红烧肉" placeholder-class="ph"
              value="{{form.name}}" data-key="name" bindinput="onInput"
+             adjust-position="{{false}}" cursor-spacing="24" />
+    </view>
+    <view class="field">
+      <text class="field-label">单份成本</text>
+      <input class="field-input" type="digit" placeholder="元，只算原料（可不填）" placeholder-class="ph"
+             value="{{form.costYuan}}" data-key="costYuan" bindinput="onInput"
              adjust-position="{{false}}" cursor-spacing="24" />
     </view>
     <view class="field">
