@@ -45,16 +45,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>参数定下来之后，{@link #applyWatermark} 可以整段搬进 {@code ImageCompressor}，
  * 在 {@code downscale()} 之后、{@code encodeJpeg()} 之前调用一次即可。
+ *
+ * $env:JAVA_HOME = "D:\Java\ms-17.0.19"
+ * mvn -B -s maven-settings.xml test -Dtest=WatermarkPreviewTest
  */
 class WatermarkPreviewTest {
 
     // ==================== 只改这两行 ====================
 
     /** 原图路径。相对路径按 {@code server/} 解析；建议直接写绝对路径，省得混 */
-    private static final String INPUT_PATH = "D:/projectgit/xxxfhf/证照原图/营业执照.jpg";
+//    private static final String INPUT_PATH = "C:/Users/10728/Desktop/xxxf文件/证件/营业执照纸条.jpg";
+    private static final String INPUT_PATH = "C:/Users/10728/Desktop/xxxf文件/证件/食品经营许可纸条.jpg";
 
     /** 输出路径。相对路径落在 {@code server/target/} 下，跑完去那里找 */
-    private static final String OUTPUT_PATH = "target/watermark/营业执照-水印预览.jpg";
+//    private static final String OUTPUT_PATH = "C:/Users/10728/Desktop/xxxf文件/证件/yyzzsy.jpg";
+    private static final String OUTPUT_PATH = "C:/Users/10728/Desktop/xxxf文件/证件/spjyxksy.jpg";
 
     // ==================== 水印文案 ====================
 
@@ -65,7 +70,7 @@ class WatermarkPreviewTest {
      * 也别写「仅供办理XX业务」——会削弱公示效力。带「他用无效」是明确的意思表示，
      * 日后维权时比空口说「这是我拍的」有用。
      */
-    private static final String TEXT = "仅用于「群内点餐」小程序公示，他用无效";
+    private static final String TEXT = "仅用于「烟火便当」小程序公示，他用无效";
 
     // ==================== 调这五个参数 ====================
 

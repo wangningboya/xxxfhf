@@ -120,7 +120,7 @@ module.exports = {
      * - 正本或副本均可，需能看清名称、统一社会信用代码、经营场所三项
      *   （这三项要和上面的 legalName / creditCode / address 一字不差）。
      */
-    businessLicense: '',
+    businessLicense: '/upload/cert/yyzzsy.jpg',
 
     /**
      * 食品经营许可证图片
@@ -130,6 +130,6 @@ module.exports = {
      * - 需能看清经营者名称、许可证编号、经营项目、有效期。
      * - 经营者名称应与营业执照的 legalName 一致（不一致属主体不符，需先办变更）。
      */
-    foodPermit: '',
+    foodPermit: '/upload/cert/spjyxksy.jpg',
   },
 };
